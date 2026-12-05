@@ -93,6 +93,13 @@ def main():
         if len(lst) > 1:
             out.append(f"- {k}: " + "; ".join(f"{n}: Dice {d:.3f}, late {dl:.3f}, vanish {va:.3f}, thr {t:.2f}" for n, d, dl, va, t in lst) + "\n")
 
+    st = Path(a.work, "labels_selftrain_stats.json")
+    if st.exists():
+        d = json.load(open(st)); f_ = sum(v["area_fused"] for v in d.values()); s_ = sum(v["area_self"] for v in d.values())
+        mx = max(100 * (v["area_self"] / max(v["area_fused"], 1) - 1) for v in d.values())
+        out.append(f"\n## 6. Self-training label change\nTeacher predictions (gated by ridge z >= 2) changed training-label area by {100 * (s_ / f_ - 1):+.1f}% "
+                   f"over {len(d)} training rhizotrons (max {mx:+.1f}% on one rhizotron).\n")
+
     Path(a.results, "analysis_brief.md").write_text("\n".join(out))
     print("\n".join(out))
 

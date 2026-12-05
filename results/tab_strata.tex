@@ -2,7 +2,9 @@
 \toprule
 Method & Dice early & Dice late & Dice seam & Dice off-seam & Recall faint & Recall bright & Vanish early & Vanish late \\
 \midrule
-U-Net (single frame) & 0.898 & 0.907 & 0.883 & 0.903 & 0.787 & 0.957 & 0.115 & 0.179 \\
-Stacked frames, centre init & 0.693 & 0.861 & 0.661 & 0.775 & 0.832 & 0.976 & 0.203 & 0.144 \\
+U-Net (single frame) & 0.746 & 0.896 & 0.843 & 0.855 & 0.803 & 0.966 & 0.225 & 0.147 \\
+Stacked frames, centre init & 0.792 & 0.885 & 0.854 & 0.859 & 0.738 & 0.952 & 0.171 & 0.144 \\
+ConvLSTM & 0.774 & 0.889 & 0.866 & 0.857 & 0.780 & 0.950 & 0.220 & 0.151 \\
+ConvLSTM + mono ($\lambda$=1) & 0.742 & 0.881 & 0.836 & 0.843 & 0.831 & 0.975 & 0.207 & 0.141 \\
 \bottomrule
 \end{tabular}

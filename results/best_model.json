@@ -1,0 +1,8 @@
+{
+ "best": "stackc_base_s0",
+ "rule": "Best temporal model chosen on VALIDATION only: lowest val vanish among seed-0 runs with val Dice >= U-Net val Dice - 0.02.",
+ "val_dice": 0.8553285442934271,
+ "val_vanish": 0.15267183553850236,
+ "unet_val_dice": 0.8666254215540177,
+ "unet_val_vanish": 0.16658940306967152
+}

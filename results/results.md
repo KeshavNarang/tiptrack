@@ -15,48 +15,113 @@
 
 | Method | Seeds | Dice ↑ | Pooled Dice ↑ | clDice ↑ | Vanish ↓ | Vanish/label ↓ | Skel. vanish ↓ |
 |---|---|---|---|---|---|---|---|
-| U-Net (single frame) | 1 | 0.903 [0.893, 0.913] | 0.916 [0.905, 0.925] | 0.934 | 0.144 [0.100, 0.204] | 0.143 | 0.140 |
-| Stacked frames, centre init | 1 | 0.775 [0.733, 0.836] | 0.853 [0.822, 0.879] | 0.828 | 0.176 [0.154, 0.199] | 0.619 | 0.175 |
-| ConvLSTM | 0 | -- | -- | -- | -- | -- | -- |
-| ConvLSTM + mono (λ=1) | 0 | -- | -- | -- | -- | -- | -- |
+| U-Net (single frame) | 2 | 0.854 [0.836, 0.882] ± 0.067 | 0.891 [0.877, 0.903] | 0.894 | 0.171 [0.150, 0.196] | 0.687 | 0.168 |
+| Stacked frames, centre init | 2 | 0.859 [0.851, 0.873] ± 0.031 | 0.879 [0.863, 0.897] | 0.905 | 0.152 [0.121, 0.189] | 0.194 | 0.153 |
+| ConvLSTM | 2 | 0.857 [0.841, 0.878] ± 0.065 | 0.888 [0.872, 0.904] | 0.898 | 0.172 [0.151, 0.199] | 0.350 | 0.170 |
+| ConvLSTM + mono (λ=1) | 2 | 0.842 [0.825, 0.871] ± 0.009 | 0.879 [0.853, 0.903] | 0.899 | 0.161 [0.141, 0.187] | 0.287 | 0.157 |
 
 
 Paired (seed-averaged per-frame) differences vs. U-Net; Wilcoxon signed-rank on frames, Holm-corrected over the 2x3 tests.
 
 | Comparison vs. U-Net | $\Delta$Dice [95% CI] | $p_{Holm}$ | $\Delta$Vanish [95% CI] | $p_{Holm}$ | $n$ frames |
 |---|---|---|---|---|---|
-| Stacked frames, centre init | -0.128 [-0.168, -0.069] | <0.001 | 0.033 [-0.021, 0.069] | 0.343 | 93 |
+| Stacked frames, centre init (seeds 0,1) | 0.004 [-0.014, 0.017] | <0.001 | -0.018 [-0.034, -0.004] | <0.001 | 93 |
+| ConvLSTM (seeds 0,1) | 0.002 [-0.007, 0.010] | <0.001 | 0.001 [-0.001, 0.003] | 0.035 | 93 |
+| ConvLSTM + mono (λ=1) (seeds 0,1) | -0.012 [-0.030, 0.002] | <0.001 | -0.010 [-0.016, -0.004] | 0.030 | 93 |
+
+
+## Report table: main
+
+| Method | Seeds | Dice [95\% CI] | Dice (late) | Pooled Dice | Vanish [95\% CI] ↓ | Vanish (late) ↓ | Van./label ↓ | Val. thr. |
+|---|---|---|---|---|---|---|---|---|
+| Sato pseudo-labels (reference) | -- | -- | -- | -- | 0.146 [0.108, 0.195] | 0.147 | 0.146 | -- |
+| Temporally fused labels | -- | -- | -- | -- | 0.082 [0.053, 0.122] | 0.087 | 0.098 | -- |
+| U-Net (single frame) | 2 | 0.854 [0.836, 0.882] | 0.896 | 0.891 | 0.171 [0.150, 0.196] | 0.147 | 0.687 | 0.50/0.95 |
+| Stacked frames, centre init | 2 | 0.859 [0.851, 0.873] | 0.885 | 0.879 | 0.152 [0.121, 0.189] | 0.144 | 0.194 | 0.70/0.95 |
+| ConvLSTM | 2 | 0.857 [0.841, 0.878] | 0.889 | 0.888 | 0.172 [0.151, 0.199] | 0.151 | 0.350 | 0.45/0.95 |
+| ConvLSTM + mono (λ=1) | 2 | 0.842 [0.825, 0.871] | 0.881 | 0.879 | 0.161 [0.141, 0.187] | 0.141 | 0.287 | 0.95/0.95 |
+
+
+## Report table: ablations (Holm over all rows)
+
+| Variant (seed 0) | Dice | Dice (late) | Vanish ↓ | Vanish (late) ↓ | Val. thr. | $\Delta$Dice ($p_{Holm}$) | $\Delta$Vanish ($p_{Holm}$) |
+|---|---|---|---|---|---|---|---|
+| \textit{Labels (ConvLSTM + mono)} |  |  |  |  |  |  |  |
+| \quad reference | 0.849 | 0.884 | 0.160 | 0.139 | 0.95 | -- | -- |
+| \quad Fused labels | 0.836 | 0.872 | 0.139 | 0.120 | 0.95 | -0.013 (0.006) | -0.021 (<0.001) |
+| \quad Fused + self-training | 0.843 | 0.868 | 0.130 | 0.115 | 0.90 | -0.005 (0.405) | -0.030 (<0.001) |
+| \textit{Labels (U-Net)} |  |  |  |  |  |  |  |
+| \quad reference | 0.902 | 0.913 | 0.143 | 0.153 | 0.50 | -- | -- |
+| \quad Fused labels | 0.833 | 0.869 | 0.136 | 0.117 | 0.90 | -0.069 (<0.001) | -0.007 (0.038) |
+| \textit{Loss (vs. ConvLSTM, λ=0 unpaired)} |  |  |  |  |  |  |  |
+| \quad reference | 0.902 | 0.913 | 0.141 | 0.153 | 0.45 | -- | -- |
+| \quad λ=1 | 0.849 | 0.884 | 0.160 | 0.139 | 0.95 | -0.054 (<0.001) | +0.019 (0.405) |
+
+
+## Architecture ablations (test, seed 0; Δ vs. first row, frame-level Wilcoxon, Holm within table)
+
+| Variant (seed 0) | Dice ↑ | clDice ↑ | Vanish ↓ | Vanish/label ↓ | $\Delta$Dice ($p_{Holm}$) | $\Delta$Vanish ($p_{Holm}$) |
+|---|---|---|---|---|---|---|
+| ConvLSTM k=2, bottleneck (reference) | 0.902 | 0.934 | 0.141 | 0.134 | -- | -- |
+
+
+## Loss ablations (test, seed 0; Δ vs. first row, frame-level Wilcoxon, Holm within table)
+
+| Variant (seed 0) | Dice ↑ | clDice ↑ | Vanish ↓ | Vanish/label ↓ | $\Delta$Dice ($p_{Holm}$) | $\Delta$Vanish ($p_{Holm}$) |
+|---|---|---|---|---|---|---|
+| ConvLSTM, no mono loss (reference) | 0.902 | 0.934 | 0.141 | 0.134 | -- | -- |
+| λ=1 | 0.849 | 0.903 | 0.160 | 0.275 | -0.054 (<0.001) | +0.019 (0.356) |
 
 
 ## Label refinement: training on fused / self-trained labels (test; seed-matched comparison, Holm over table)
 
 | Model | Training labels | Seeds | Dice vs. Sato | Dice vs. fused | Vanish ↓ | Vanish/label ↓ | $\Delta$Vanish vs. Sato-trained ($p$) |
 |---|---|---|---|---|---|---|---|
-| U-Net | Sato | 1 | 0.903 | 0.850 | 0.144 | 0.143 | -- |
+| U-Net | Sato | 2 | 0.854 | 0.820 | 0.171 | 0.687 | -- |
+| U-Net | Temporal fusion | 1 | 0.833 | 0.842 | 0.136 | 0.318 | -0.007 (0.013) |
+| ConvLSTM | Sato | 2 | 0.857 | 0.822 | 0.172 | 0.350 | -- |
+| ConvLSTM + mono | Sato | 2 | 0.842 | 0.829 | 0.161 | 0.287 | -- |
+| ConvLSTM + mono | Temporal fusion | 1 | 0.836 | 0.841 | 0.139 | 0.253 | -0.021 (<0.001) |
+| ConvLSTM + mono | Fusion + self-training | 1 | 0.843 | 0.860 | 0.130 | 0.258 | -0.030 (<0.001) |
 
 
-## Stratified errors (test, seed-averaged). Early = first half of each series; seam = rows within ±32 px of H/2; faint/bright = label pixels below/above the frame's median label-pixel intensity
+## Stratified errors (test, seed-averaged). Early = first quarter of each series; seam = rows within ±32 px of H/2; faint/bright = label pixels below/above the frame's median label-pixel intensity
 
 | Method | Dice early | Dice late | Dice seam | Dice off-seam | Recall faint | Recall bright | Vanish early | Vanish late |
 |---|---|---|---|---|---|---|---|---|
-| U-Net (single frame) | 0.898 | 0.907 | 0.883 | 0.903 | 0.787 | 0.957 | 0.115 | 0.179 |
-| Stacked frames, centre init | 0.693 | 0.861 | 0.661 | 0.775 | 0.832 | 0.976 | 0.203 | 0.144 |
+| U-Net (single frame) | 0.746 | 0.896 | 0.843 | 0.855 | 0.803 | 0.966 | 0.225 | 0.147 |
+| Stacked frames, centre init | 0.792 | 0.885 | 0.854 | 0.859 | 0.738 | 0.952 | 0.171 | 0.144 |
+| ConvLSTM | 0.774 | 0.889 | 0.866 | 0.857 | 0.780 | 0.950 | 0.220 | 0.151 |
+| ConvLSTM + mono (λ=1) | 0.742 | 0.881 | 0.836 | 0.843 | 0.831 | 0.975 | 0.207 | 0.141 |
 
 
 ## Tip tracking on test predictions (no training; skeleton endpoints, Hungarian linking, gate 60 px; moving = displacement > 3 px; median ± IQR per 256-px depth bin, bins with ≥5 links)
 
 | Model | Tips / frame | Tip link rate | Mean track length (frames) | Tracks $\geq$3 frames | Moving links | Median growth (px/day) |
 |---|---|---|---|---|---|---|
-| U-Net (baseline) | 491.3 | 0.909 | 5.50 | 0.683 | 24592 | 18.2 |
+| U-Net (baseline) | 371.2 | 0.932 | 6.17 | 0.816 | 18344 | 19.2 |
+| Best on val: Stacked frames, centre init | 358.2 | 0.928 | 6.09 | 0.813 | 17215 | 19.1 |
 
 
 ![tips](figures/tip_growth_vs_depth.png)
+
+
+![qualitative](figures/qualitative_vanish.png)
 
 
 ## Runtime
 
 | run | gpu | steps | train_min | eval_min |
 |---|---|---|---|---|
-| unet_base_s0 | NVIDIA A100-SXM4-40GB | 3000 | 2.4 | 3.4 |
-| stackc_base_s0 | NVIDIA L4 | 3000 | 3.2 | 3.3 |
+| unet_base_s0 | NVIDIA A100-SXM4-40GB | 3000 | 2.4 | 3.3 |
+| stackc_base_s0 | NVIDIA L4 | 3000 | 3.2 | 3.4 |
+| clstm_base_s0 | NVIDIA L4 | 3000 | 5.0 | 3.4 |
+| clstmmono_base_s0 | NVIDIA L4 | 3000 | 7.2 | 3.8 |
+| unet_fused_s0 | NVIDIA L4 | 3000 | 3.0 | 3.2 |
+| clstmmono_fused_s0 | NVIDIA L4 | 3000 | 7.3 | 3.7 |
+| unet_base_s1 | NVIDIA L4 | 3000 | 2.6 | 3.3 |
+| stackc_base_s1 | NVIDIA L4 | 3000 | 3.4 | 3.4 |
+| clstm_base_s1 | NVIDIA L4 | 3000 | 5.0 | 3.7 |
+| clstmmono_base_s1 | NVIDIA L4 | 3000 | 7.5 | 3.7 |
+| clstmmono_self_s0 | NVIDIA L4 | 3000 | 7.3 | 3.8 |
 

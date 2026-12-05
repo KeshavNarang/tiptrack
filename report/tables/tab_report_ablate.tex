@@ -1,0 +1,16 @@
+\begin{tabular}{lccccccc}
+\toprule
+Variant (seed 0) & Dice & Dice (late) & Vanish $\downarrow$ & Vanish (late) $\downarrow$ & Val. thr. & $\Delta$Dice ($p_{Holm}$) & $\Delta$Vanish ($p_{Holm}$) \\
+\midrule
+\textit{Labels (ConvLSTM + mono)} &  &  &  &  &  &  &  \\
+\quad reference & 0.849 & 0.884 & 0.160 & 0.139 & 0.95 & -- & -- \\
+\quad Fused labels & 0.836 & 0.872 & 0.139 & 0.120 & 0.95 & -0.013 (0.006) & -0.021 (<0.001) \\
+\quad Fused + self-training & 0.843 & 0.868 & 0.130 & 0.115 & 0.90 & -0.005 (0.405) & -0.030 (<0.001) \\
+\textit{Labels (U-Net)} &  &  &  &  &  &  &  \\
+\quad reference & 0.902 & 0.913 & 0.143 & 0.153 & 0.50 & -- & -- \\
+\quad Fused labels & 0.833 & 0.869 & 0.136 & 0.117 & 0.90 & -0.069 (<0.001) & -0.007 (0.038) \\
+\textit{Loss (vs. ConvLSTM, $\lambda$=0 unpaired)} &  &  &  &  &  &  &  \\
+\quad reference & 0.902 & 0.913 & 0.141 & 0.153 & 0.45 & -- & -- \\
+\quad $\lambda$=1 & 0.849 & 0.884 & 0.160 & 0.139 & 0.95 & -0.054 (<0.001) & +0.019 (0.405) \\
+\bottomrule
+\end{tabular}

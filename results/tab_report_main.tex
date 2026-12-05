@@ -1,0 +1,13 @@
+\begin{tabular}{lcccccccc}
+\toprule
+Method & Seeds & Dice [95\% CI] & Dice (late) & Pooled Dice & Vanish [95\% CI] $\downarrow$ & Vanish (late) $\downarrow$ & Van./label $\downarrow$ & Val. thr. \\
+\midrule
+Sato pseudo-labels (reference) & -- & -- & -- & -- & 0.146 [0.108, 0.195] & 0.147 & 0.146 & -- \\
+Temporally fused labels & -- & -- & -- & -- & 0.082 [0.053, 0.122] & 0.087 & 0.098 & -- \\
+\midrule
+U-Net (single frame) & 2 & 0.854 [0.836, 0.882] & 0.896 & 0.891 & 0.171 [0.150, 0.196] & 0.147 & 0.687 & 0.50/0.95 \\
+Stacked frames, centre init & 2 & 0.859 [0.851, 0.873] & 0.885 & 0.879 & 0.152 [0.121, 0.189] & 0.144 & 0.194 & 0.70/0.95 \\
+ConvLSTM & 2 & 0.857 [0.841, 0.878] & 0.889 & 0.888 & 0.172 [0.151, 0.199] & 0.151 & 0.350 & 0.45/0.95 \\
+ConvLSTM + mono ($\lambda$=1) & 2 & 0.842 [0.825, 0.871] & 0.881 & 0.879 & 0.161 [0.141, 0.187] & 0.141 & 0.287 & 0.95/0.95 \\
+\bottomrule
+\end{tabular}

@@ -580,14 +580,17 @@ def report_tables(R, F, res):
     rows = []; i = 0
     for title, ref, got in items:
         rf = F[F.run == ref]
-        rows.append(["\\textit{" + title + "}", "", "", "", ""])
-        rows.append(["\\quad reference", f3(rf.dice.mean()), f3(rf.vanish.mean()), "--", "--"])
+        late = lambda f: f[f.t / (f["T"] - 1).clip(lower=1) > 0.25]
+        thr = lambda n: f"{float(R[R.run == n].threshold.iloc[0]):.2f}"
+        rows.append(["\\textit{" + title + "}", "", "", "", "", "", "", ""])
+        rows.append(["\\quad reference", f3(rf.dice.mean()), f3(late(rf).dice.mean()), f3(rf.vanish.mean()), f3(late(rf).vanish.mean()), thr(ref), "--", "--"])
         for n in got:
             f = F[F.run == n]; _, d, v = tests[i]
-            rows.append(["\\quad " + label.get(n, n), f3(f.dice.mean()), f3(f.vanish.mean()),
+            rows.append(["\\quad " + label.get(n, n), f3(f.dice.mean()), f3(late(f).dice.mean()), f3(f.vanish.mean()), f3(late(f).vanish.mean()), thr(n),
                          f"{d['diff']:+.3f} ({fp(ph[i])})", f"{v['diff']:+.3f} ({fp(ph[k + i])})"])
             i += 1
-    hdr = ["Variant (seed 0)", "Dice", "Vanish $\\downarrow$", "$\\Delta$Dice ($p_{Holm}$)", "$\\Delta$Vanish ($p_{Holm}$)"]
-    write_tex(res / "tab_report_ablate.tex", hdr, rows, "lcccc")
+    hdr = ["Variant (seed 0)", "Dice", "Dice (late)", "Vanish $\\downarrow$", "Vanish (late) $\\downarrow$", "Val. thr.",
+           "$\\Delta$Dice ($p_{Holm}$)", "$\\Delta$Vanish ($p_{Holm}$)"]
+    write_tex(res / "tab_report_ablate.tex", hdr, rows, "lccccccc")
     out += ["\n## Report table: ablations (Holm over all rows)\n", md_table(hdr, rows)]
     return out

@@ -1,0 +1,12 @@
+{
+ "rz": "HL15-R040",
+ "t": 9,
+ "crop": [
+  424,
+  651,
+  320
+ ],
+ "baseline": "unet_base_s0",
+ "best": "stackc_base_s0",
+ "rule": "frame with most U-Net vanished px on test"
+}

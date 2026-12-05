@@ -2,6 +2,11 @@
 \toprule
 Model & Training labels & Seeds & Dice vs. Sato & Dice vs. fused & Vanish $\downarrow$ & Vanish/label $\downarrow$ & $\Delta$Vanish vs. Sato-trained ($p$) \\
 \midrule
-U-Net & Sato & 1 & 0.903 & 0.850 & 0.144 & 0.143 & -- \\
+U-Net & Sato & 2 & 0.854 & 0.820 & 0.171 & 0.687 & -- \\
+U-Net & Temporal fusion & 1 & 0.833 & 0.842 & 0.136 & 0.318 & -0.007 (0.013) \\
+ConvLSTM & Sato & 2 & 0.857 & 0.822 & 0.172 & 0.350 & -- \\
+ConvLSTM + mono & Sato & 2 & 0.842 & 0.829 & 0.161 & 0.287 & -- \\
+ConvLSTM + mono & Temporal fusion & 1 & 0.836 & 0.841 & 0.139 & 0.253 & -0.021 (<0.001) \\
+ConvLSTM + mono & Fusion + self-training & 1 & 0.843 & 0.860 & 0.130 & 0.258 & -0.030 (<0.001) \\
 \bottomrule
 \end{tabular}
