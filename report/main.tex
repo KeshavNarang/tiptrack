@@ -19,6 +19,10 @@
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,fit}
 \newcommand{\pagelimit}{5}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\abovecaptionskip}{4pt}
+\setlength{\belowcaptionskip}{0pt}
 
 % ---------------------------------------------------------------------------
 % Drafting helpers. Before submitting: search for \TODO and \PH, resolve every
@@ -74,12 +78,12 @@ ConvLSTMs \cite{shi2015convlstm} and convolutional GRUs \cite{ballas2016convgru}
   \centering
   \setlength{\tabcolsep}{1pt}
   \begin{tabular}{cccccc}
-    \includegraphics[height=2.2cm]{figs/day1.png} &
-    \includegraphics[height=2.2cm]{figs/day2.png} &
-    \includegraphics[height=2.2cm]{figs/day3.png} &
-    \includegraphics[height=2.2cm]{figs/day4.png} &
-    \includegraphics[height=1.3cm]{figs/zoom.png} &
-    \includegraphics[height=1.3cm]{figs/zoom_label.png} \\
+    \includegraphics[height=1.9cm]{figs/day1.png} &
+    \includegraphics[height=1.9cm]{figs/day2.png} &
+    \includegraphics[height=1.9cm]{figs/day3.png} &
+    \includegraphics[height=1.9cm]{figs/day4.png} &
+    \includegraphics[height=1.15cm]{figs/zoom.png} &
+    \includegraphics[height=1.15cm]{figs/zoom_label.png} \\
     \scriptsize 01/25 & \scriptsize 01/30 & \scriptsize 02/05 & \scriptsize 02/12 & \scriptsize zoom (02/12) & \scriptsize pseudo-label
   \end{tabular}
   \caption{HL06-R006 on four days (percentile-normalized) and a zoom of the last day with its Sato pseudo-label (red). The stitched camera fields differ in brightness, early frames are mostly noise, and the label drops faint roots.}
@@ -102,7 +106,7 @@ Training crops ($256\times256$) are half centered on a root pixel, with horizont
 \section{Methods}\label{sec:methods}
 \begin{figure}[t]
 \centering
-\begin{tikzpicture}[scale=0.85, transform shape,
+\begin{tikzpicture}[scale=0.75, transform shape,
   font=\scriptsize, >={Stealth[length=2mm]},
   frame/.style={draw, fill=gray!15, minimum width=0.9cm, minimum height=0.6cm},
   enc/.style={draw, fill=blue!12, minimum width=1.0cm, minimum height=0.6cm},
@@ -173,8 +177,7 @@ Adam \cite{kingma2015adam}, learning rate $3\times10^{-4}$ with cosine decay to 
 \textbf{Tip tracking without new training.}
 Tips are skeleton endpoints of each predicted mask (components under 20 pixels dropped), linked on consecutive days by the Hungarian algorithm on Euclidean distance (gate 60 pixels) and chained into tracks; links longer than 3 pixels give growth rates in pixels per day (no mm calibration is available).
 
-\textbf{Design decisions.}
-\texttt{DECISIONS.md} logs 31 decisions and their triggers, e.g.\ robust per-frame label thresholds, an empirically located stitching seam ($H/2$ in 139 of 489 frames), and a lossless $2\times$ cache (7.6\,GB to 0.6\,GB).
+\textbf{Design decisions.} \texttt{DECISIONS.md} logs 31 decisions and their triggers (e.g.\ robust label thresholds, an empirically located seam, a lossless $2\times$ cache).
 
 \section{Experiments and Results}
 \textbf{Metrics.}
@@ -192,12 +195,12 @@ Frames within a series are not independent, so 95\% intervals come from a rhizot
 \end{table}
 
 \textbf{Label refinement without training.}
-Temporal fusion lowers the labels' own test vanish rate from 0.146 [0.108, 0.195] to 0.082 [0.053, 0.122] for $+16.9\%$ label area ($c{=}3$: 0.107, $+7.5\%$; $c{=}1$: 0.057, $+30.2\%$).
+Temporal fusion lowers the labels' own test vanish rate from 0.146 [0.108, 0.195] to 0.082 [0.053, 0.122] for $+16.9\%$ label area (by construction; $c{=}3$: 0.107, $c{=}1$: 0.057).
 
 \textbf{Main comparison.}
 Post-processing mattered more than architecture: pruning sub-30-pixel components and masking registration borders raised U-Net (seed 0) test Dice from 0.708 to 0.902 and lowered its vanish rate from 0.223 to 0.143, below that of its own training labels.
-Against this baseline temporal context changes little (Table~\ref{tab:main}). Seed-matched over seeds 0--1, the ConvLSTM differs from the U-Net by $+0.002$ Dice [$-0.007$, $0.010$] and $+0.001$ vanish [$-0.001$, $0.003$]; only stacked frames ($-0.018$ [$-0.034$, $-0.004$]) and ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ ($-0.010$ [$-0.016$, $-0.004$]) lower the vanish rate with intervals excluding zero, while frame-level Wilcoxon tests reject for every comparison ($p_{\mathrm{Holm}}<0.05$), a reminder of how optimistic they are.
-Seed matters as much as architecture: identical configurations split into two modes visible on validation alone. In one the selected threshold is near 0.5; in the other it moves to 0.90--0.95, and those models over-segment the near-empty first quarter of each series (early-frame Dice 0.715 vs.\ 0.871) while matching the first mode later. Testing this diagnosis, a floor on the normalization range (60 cache units, the typical mature-frame range, fixed in advance) removes the collapse: U-Net seed 1 moves from Dice 0.807 / vanish 0.198 (threshold 0.95) to 0.842 / 0.129 (threshold 0.60; vanish $-0.070$, $p_{\mathrm{Holm}}<0.001$), and the seed-0/1 Dice gap shrinks from 0.095 to 0.011, at a cost for the already-good seed 0 (0.902 $\to$ 0.831).
+Against this baseline temporal context changes little (Table~\ref{tab:main}). Seed-matched over seeds 0--1, the ConvLSTM differs from the U-Net by $+0.002$ Dice [$-0.007$, $0.010$] and $+0.001$ vanish [$-0.001$, $0.003$]; only stacked frames ($-0.018$ [$-0.034$, $-0.004$]) and ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ ($-0.010$ [$-0.016$, $-0.004$]) lower the vanish rate with intervals excluding zero (frame-level Wilcoxon tests reject everywhere, $p_{\mathrm{Holm}}<0.05$, showing their optimism).
+Seed matters as much as architecture: identical configurations split into two modes visible on validation alone. In one the selected threshold is near 0.5; in the other it moves to 0.90--0.95, and those models over-segment the near-empty first quarter of each series (early-frame Dice 0.715 vs.\ 0.871) while matching the first mode later. A normalization floor (60 cache units, fixed in advance) removes the collapse for seed 1 (Analysis).
 
 \begin{table}[t]
   \caption{Ablations (seed 0, test). Italic rows are references; indented rows are compared with the reference above ($\Delta$: paired frame-averaged difference; $p$: frame-level Wilcoxon, Holm-corrected over the table).}
@@ -214,28 +217,25 @@ Against its paired $\lambda{=}0$ control, $\mathcal{L}_{\mathrm{mono}}$ ($\lambd
 No architecture variant ($k{=}1$, $k{=}4$, multi-scale, bidirectional with access to $t{+}1$) lowers vanishing ($p_{\mathrm{Holm}}\ge0.33$); their lower Dice against the reference ConvLSTM is partly the mode (all four select 0.95). The centre initialization beats the milestone's averaged one even on late frames (Dice 0.887 vs.\ 0.830).
 
 \textbf{Where the errors are.}
-Recall of faint label pixels is 0.69--0.89 against 0.93--0.99 for bright ones, and label refinement raises it most (0.823 $\to$ 0.853 $\to$ 0.888); the seam carries no consistent penalty. Per-frame model vanishing tracks the labels' own (Spearman $\rho=0.81$ U-Net, 0.84 ConvLSTM, 87 transitions): models inherit day-to-day drops in luminescence rather than bridging them.
+Recall of faint label pixels is 0.69--0.89 against 0.93--0.99 for bright ones, label refinement raises it most (0.823 $\to$ 0.853 $\to$ 0.888), and the stitching seam carries no consistent penalty.
 
 \textbf{Tip tracking.}
-For the U-Net and the validation-selected stacked model alike, about 360 endpoints per frame are found, 93\% link to the next day, tracks last 6.1 frames on average, and moving tips advance a median 19 px/day with no clear depth trend; the endpoint count, far above the number of real tips, shows that skeleton fragmentation limits tip-level analysis.
+For the U-Net and the best temporal model alike, about 360 endpoints per frame are found, 93\% link to the next day, tracks last 6.1 frames, and moving tips advance a median 19 px/day; the endpoint count, far above the number of real tips, shows that skeleton fragmentation limits tip-level analysis.
 
 \begin{figure}[t]
   \centering
-  \includegraphics[width=\linewidth]{figs/qualitative_vanish.pdf}
+  \includegraphics[width=0.85\linewidth]{figs/qualitative_vanish.pdf}
   \caption{Test transition with the most U-Net vanished pixels (chosen by rule). Red: predicted at $t$, gone at $t{+}1$; white: prediction at $t{+}1$. The rhizotron dims between sessions, and the U-Net and the validation-selected temporal model lose the same roots.}
   \label{fig:qual}
 \end{figure}
 
 \textbf{Analysis.}
-\TODO{Your paragraph (about 10 lines). Evidence with sources: results/analysis\_brief.md.}
+The strongest improvements came from changing the supervision rather than the architecture. Within the ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ block, fused labels reduced model vanishing by 0.021, and adding self-training reduced it by 0.030 (both frame-level $p_{\mathrm{Holm}}<0.001$). This suggests that temporal models trained on flickering labels learn to reproduce those inconsistencies: when a root disappears from the target, temporal context alone does not prevent the model from dropping it. Consistent with this interpretation, model vanishing tracks the labels' own day-to-day drops (Spearman $\rho=0.51$--$0.84$ across runs). By comparison, apart from a small reduction for stacked frames ($-0.018$), the architectural variants did not significantly reduce vanishing, and against its paired $\lambda{=}0$ control the monotonic loss improved Dice but not vanishing. Finally, a normalization floor addressed seed-dependent over-segmentation of near-empty frames, improving seed 1's vanish rate from 0.198 to 0.129 (frame-level $p<0.001$, optimistic given correlated frames; two seeds), at a cost to seed 0's Dice (0.902 $\to$ 0.831).
 
 \section{Conclusion, Future Work and Code}
-\TODO{Summarize in your own words: which model performed best, why you think so, and how far temporal context went toward consistency.}
+Temporal information is useful, but where it enters the pipeline matters. The lowest vanish rate came from ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ trained on fused and self-trained labels (0.130), while the highest Dice came from the tuned U-Net and ConvLSTM (0.902 at seed 0). Architectural complexity alone did not produce more consistent predictions; improving the temporal consistency of the training labels did. These results suggest that better supervision and stable normalization are more promising directions than simply adding temporal capacity.
 
-\textbf{Future work.}
-The largest remaining error is not architectural: on near-empty frames, per-frame percentile normalization stretches noise to full contrast, and whether a run over-segments it depends on the seed; a normalization floor removed the collapsed mode in a first test (two seeds) and should be tuned on validation. Hand-corrected test masks are needed to tell recovered faint roots from false positives, and a CenterNet-style tip head \cite{zhou2019objects} would replace fragmented skeleton endpoints.
-
-Code is available at: \TODO{\url{https://github.com/<you>/tiptrack}. If private, add your assigned CA.}
+\textbf{Future work.} Tune the normalization floor on validation with more seeds, evaluate on hand-corrected masks to separate recovered faint roots from false positives, and replace skeleton endpoints with a learned tip detector \cite{zhou2019objects}. Code: \TODO{\url{https://github.com/<you>/tiptrack}}.
 
 \section{Contributions}
 I completed this project on my own: data indexing, pseudo-labeling, model implementation, training, evaluation, and writing.
