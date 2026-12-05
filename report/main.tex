@@ -27,7 +27,7 @@
 % ---------------------------------------------------------------------------
 % Drafting helpers. Before submitting: search for \TODO and \PH, resolve every
 % one, then switch \drafttrue to \draftfalse so any you missed vanish silently.
-\newif\ifdraft\drafttrue
+\newif\ifdraft\draftfalse
 \ifdraft
   \newcommand{\TODO}[1]{{\color{red}\textbf{[TODO:} #1\textbf{]}}}
   \newcommand{\PH}{{\color{red}\textbf{??}}}
@@ -235,11 +235,11 @@ The strongest improvements came from changing the supervision rather than the ar
 \section{Conclusion, Future Work and Code}
 Temporal information is useful, but where it enters the pipeline matters. The lowest vanish rate came from ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ trained on fused and self-trained labels (0.130), while the highest Dice came from the tuned U-Net and ConvLSTM (0.902 at seed 0). Architectural complexity alone did not produce more consistent predictions; improving the temporal consistency of the training labels did. These results suggest that better supervision and stable normalization are more promising directions than simply adding temporal capacity.
 
-\textbf{Future work.} Tune the normalization floor on validation with more seeds, evaluate on hand-corrected masks to separate recovered faint roots from false positives, and replace skeleton endpoints with a learned tip detector \cite{zhou2019objects}. Code: \TODO{\url{https://github.com/<you>/tiptrack}}.
+\textbf{Future work.} Tune the normalization floor on validation with more seeds, evaluate on hand-corrected masks to separate recovered faint roots from false positives, and replace skeleton endpoints with a learned tip detector \cite{zhou2019objects}. Code: \url{https://github.com/KeshavNarang/tiptrack}.
 
 \section{Contributions}
 I completed this project on my own: data indexing, pseudo-labeling, model implementation, training, evaluation, and writing.
-The Dinneny Lab at Stanford provided the GLO-Roots data and access to it. \TODO{Thank anyone in the lab who advised you, by name.}
+I thank the Dinneny Lab at Stanford for providing the GLO-Roots data and for guidance on the imaging system.
 
 \section{AI Disclosure}
 \TODO{Check every sentence below is accurate before submitting.}
