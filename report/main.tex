@@ -15,7 +15,7 @@
 \usepackage{nicefrac}       % compact symbols for 1/2, etc.
 \usepackage{microtype}      % microtypography
 \usepackage{xcolor}         % colors
-\usepackage{graphicx}       % figures
+\usepackage{graphicx}       % figures (also provides \resizebox)
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,fit}
 \newcommand{\pagelimit}{5}
@@ -119,7 +119,7 @@ The labels capture bright roots but omit faint ones, which is the failure mode t
 
 \textbf{Preprocessing and augmentation.}
 Intensities are heavy-tailed and drift across days, so I normalize each frame to $[0,1]$ with its 1st and 99.8th percentiles and downsample by 2 ($2\times2$ block mean, to $2048\times1024$), which keeps roots 2--3 pixels wide.
-I train on $192\times192$ crops, half centered on a random root pixel to counter class imbalance, with horizontal flips and a random gamma in $[e^{-0.3},e^{0.3}]$ to mimic reporter brightness changes.
+I train on $256\times256$ crops, half centered on a random root pixel to counter class imbalance, with horizontal flips and a random gamma in $[e^{-0.3},e^{0.3}]$ to mimic reporter brightness changes.
 For temporal models the same crop and augmentation are applied to every frame in the window.
 
 \section{Methods}
@@ -170,7 +170,10 @@ The \emph{ConvLSTM} variant (Figure~\ref{fig:arch}) runs a ConvLSTM cell over th
 \end{equation}
 Inside the cell, the input, forget, and output gates and the candidate state are $3\times3$ convolutions of $[z_s, h_{s-1}]$, so the forget gate decides per location how much evidence from earlier days to keep.
 The residual $h_t+z_t$ means the model starts close to the single-frame U-Net and only has to learn what time adds.
-I use $k=2$. \TODO{State the ConvLSTM hidden channels and kernel size from your code.}
+The cell has as many hidden channels as its input (512 at the bottleneck) and $3\times3$ kernels; I use $k=2$ unless stated.
+\emph{Variants.} A \emph{multi-scale} model places ConvLSTMs on the three deepest encoder levels (strides 8, 16, 32) instead of the bottleneck only.
+A \emph{bidirectional} model adds a backward cell that reads $x_{t+1}$; it is not causal but is valid for offline phenotyping, where the whole series exists.
+For the stacked model I compare two first-layer initializations: the milestone's, which spreads the pretrained filter evenly over the $k+1$ frames, and a \emph{centre} initialization that gives frame $t$ the full pretrained filter and the history channels zeros, so the model equals the single-frame U-Net at initialization and must learn to use history.
 
 \textbf{Loss.}
 The segmentation loss is binary cross-entropy plus soft Dice, where the Dice term counters class imbalance:
@@ -183,12 +186,32 @@ Roots do not disappear between imaging sessions, so I add a monotonic growth los
 \mathcal{L} = \mathcal{L}_{\mathrm{seg}}(\hat{y}_t,y_t) + \mathcal{L}_{\mathrm{seg}}(\hat{y}_{t+1},y_{t+1}) + \lambda\,\mathcal{L}_{\mathrm{mono}}.
 \end{equation}
 This term needs no labels, so in principle it can recover faint roots that the pseudo-labels omit.
+Because mono-loss runs see two labelled frames per sample, I add a $\lambda=0$ control that uses the identical paired pipeline without the mono term, and I sweep $\lambda\in\{0,0.1,0.3,1,3\}$, a linear warm-up of $\lambda$ over the first third of training, and a soft-clDice term \cite{shit2021cldice} (weight 0.5) as an alternative topology-aware loss.
+To halve the cost of the paired forward pass, the ConvLSTM encodes $x_{t-k},\dots,x_{t+1}$ once and decodes the causal states at $t$ and $t+1$.
+
+\textbf{Label refinement.}
+Pseudo-labels flicker: 14.6\% of Sato-label pixels on test have no label within 1 pixel the next day.
+Since roots persist, I fuse labels forward in time,
+\begin{equation}
+F_0=S_0, \qquad F_t = \mathrm{prune}\big(S_t \cup (F_{t-1}\cap\{z_t\ge c\})\big),
+\end{equation}
+where $S_t$ is the Sato label, $z_t$ the ridge response in robust $z$-units, and prune removes components under 30 pixels.
+A pixel is carried forward only where today's image still shows ridge evidence above a lower bar than the hysteresis low threshold (4); I fixed $c=2$ before training and report $c\in\{1,3\}$ as sensitivity.
+For one round of \emph{self-training}, the ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ model trained on fused labels predicts the training rhizotrons; its predictions are added to $S_t$ only where $z_t\ge c$ (so the teacher cannot add pixels without image support), fusion is reapplied, and a fresh model is trained on the result.
+Validation and test frames are never relabelled by the teacher.
 
 \textbf{Training and inference.}
-I train with Adam \cite{kingma2015adam}, learning rate $3\times10^{-4}$ with cosine decay, and batch size 8. \TODO{Final step count, crop size, hardware, seeds.}
-The encoder starts from torchvision ImageNet weights, with the RGB filters of the first convolution summed into one grayscale channel (and divided across frames for the stacked model).
-I keep the checkpoint with the best validation Dice.
-At test time I predict full frames with $1024\times1024$ tiles at 50\% overlap and threshold at 0.5.
+I train with Adam \cite{kingma2015adam}, learning rate $3\times10^{-4}$ with cosine decay to zero, batch size 8, $256\times256$ crops, and 3000 steps on one A100 (bf16 autocast); the four main models are trained with three seeds and ablations with one.
+The encoder starts from ImageNet weights, with the RGB filters of the first convolution summed into one grayscale channel.
+I keep the final checkpoint, so validation is used for one decision only: the probability threshold, chosen from $\{0.20,0.25,\dots,0.80\}$ to maximize validation Dice.
+At test time I predict full frames with $1024\times1024$ tiles at 50\% overlap.
+
+\textbf{Tip tracking without new training.}
+Tips are endpoints of the skeleton of each predicted mask (skeleton components under 20 pixels dropped).
+I link tips on consecutive days with the Hungarian algorithm on Euclidean distance, gated at 60 pixels, and chain links into tracks; a link longer than 3 pixels counts as a moving tip, and its displacement divided by the time between images gives a growth rate (pixels per day at $2\times$ downsampling, as no mm calibration is available).
+
+\textbf{Design decisions.}
+A log of what changed while getting the pipeline to work is in the repository (\texttt{DECISIONS.md}); the most consequential are: robust per-frame $z$-thresholds for labels (fixed thresholds labelled noise in near-empty early frames), the stitching seam located empirically at row $H/2$ (largest row-intensity jump in 139 of 489 frames), a lossless compact cache (the $2\times2$ block sum is equivalent to the mean under per-frame normalization; 7.6\,GB to 0.6\,GB), and replacing best-on-validation checkpointing with a single validation-chosen threshold so validation is not used twice.
 
 \section{Experiments and Results}
 \textbf{Metrics.}
@@ -196,23 +219,20 @@ On the 93 frames of the six held-out test rhizotrons I report Dice, IoU, and clD
 Against pseudo-labels, these measure agreement with the ridge filter, so a model that recovers faint roots the filter missed is penalized for doing so.
 I therefore also report a label-free \emph{vanish rate}: the fraction of predicted root pixels at $t$ with no predicted root within 1 pixel at $t+1$.
 Because roots persist, an accurate model should have a vanish rate near zero; the 1-pixel tolerance absorbs small registration errors.
-I compare models per frame with a paired Wilcoxon signed-rank test.
+Vanish rate divides by predicted area, so over-prediction lowers it; I also report vanished pixels per Sato-label pixel (\emph{vanish/label}) and the rate on skeleton pixels only (\emph{skel.\ vanish}), which ignores root thickness.
+To locate errors I stratify by time (first vs.\ second half of each series), by the stitching seam (rows within 32 pixels of $H/2$), and by brightness (label pixels below vs.\ above the frame's median label-pixel intensity).
+
+\textbf{Statistics.}
+With six test rhizotrons, frames are not independent, so 95\% confidence intervals come from a rhizotron-level cluster bootstrap (2000 resamples) of the frame-weighted mean, after averaging each frame over seeds.
+Paired comparisons use a Wilcoxon signed-rank test on per-frame differences with Holm correction within each table; because frames within a series are correlated these $p$-values are optimistic, and I treat the bootstrap interval of the difference as the primary evidence.
+The ``best'' model for figures and tip tracking is chosen on validation only: lowest validation vanish rate among models within 0.02 validation Dice of the U-Net.
 
 \begin{table}[t]
-  \caption{Held-out test results (93 frames from R010 and R040 of HL06, HL11, HL15). Overlap metrics are against pseudo-labels; vanish rate is label-free. \TODO{Replace with final runs; if you ran 3 seeds, report mean $\pm$ std.}}
+  \caption{Held-out test results (93 frames, six rhizotrons). Overlap metrics are against Sato pseudo-labels; vanish rate is label-free. Brackets: rhizotron-level bootstrap 95\% CI; seeds are averaged per frame. Label rows show the vanish rate of the labels themselves.}
   \label{tab:main}
   \centering
-  \begin{tabular}{lcccc}
-    \toprule
-    Method & Dice $\uparrow$ & IoU $\uparrow$ & clDice $\uparrow$ & Vanish rate $\downarrow$ \\
-    \midrule
-    Sato ridge filter (no learning) & -- & -- & -- & 0.146 \\
-    U-Net, single frame (baseline) & 0.817 & 0.705 & 0.849 & 0.181 \\
-    U-Net, stacked frames ($k=2$) & 0.763 & 0.646 & 0.799 & 0.158 \\
-    ConvLSTM U-Net ($k=2$) & \textbf{0.857} & \textbf{0.764} & \textbf{0.884} & 0.167 \\
-    ConvLSTM U-Net + $\mathcal{L}_{\mathrm{mono}}$ ($\lambda=1$) & 0.832 & 0.733 & 0.856 & 0.158 \\
-    \bottomrule
-  \end{tabular}
+  \small
+  \resizebox{\linewidth}{!}{\input{tables/tab_report_main.tex}}
 \end{table}
 
 \textbf{Architecture comparison.}
@@ -223,23 +243,11 @@ Stacking frames as input channels is worse than the single-frame baseline on eve
 All three temporal models lower the vanish rate relative to the baseline, but none falls below the 0.146 of the pseudo-labels themselves.
 
 \begin{table}[t]
-  \caption{Hyperparameter exploration on the validation rhizotrons (ConvLSTM U-Net). \TODO{Fill in, or cut this table if you run out of time and describe the single setting you used.}}
-  \label{tab:hparams}
+  \caption{Ablations (seed 0, test). Each block is compared with its reference run; $\Delta$ is the frame-averaged paired difference, $p$ from a frame-level Wilcoxon test, Holm-corrected over all rows of the table.}
+  \label{tab:ablate}
   \centering
-  \begin{tabular}{lcccc}
-    \toprule
-    Setting & Val Dice $\uparrow$ & Val clDice $\uparrow$ & Val vanish rate $\downarrow$ \\
-    \midrule
-    $\lambda = 0$ (no $\mathcal{L}_{\mathrm{mono}}$) & \PH & \PH & \PH \\
-    $\lambda = 0.1$ & \PH & \PH & \PH \\
-    $\lambda = 1$ & \PH & \PH & \PH \\
-    $\lambda = 10$ & \PH & \PH & \PH \\
-    \midrule
-    $k = 1$ & \PH & \PH & \PH \\
-    $k = 2$ & \PH & \PH & \PH \\
-    $k = 4$ & \PH & \PH & \PH \\
-    \bottomrule
-  \end{tabular}
+  \small
+  \resizebox{\linewidth}{!}{\input{tables/tab_report_ablate.tex}}
 \end{table}
 
 \textbf{Hyperparameters.}

@@ -1,0 +1,10 @@
+\begin{tabular}{lccccccc}
+\toprule
+Method & Seeds & Dice $\uparrow$ & Pooled Dice $\uparrow$ & clDice $\uparrow$ & Vanish $\downarrow$ & Vanish/label $\downarrow$ & Skel. vanish $\downarrow$ \\
+\midrule
+U-Net (single frame) & 1 & 0.903 [0.893, 0.913] & 0.916 [0.905, 0.925] & 0.934 & 0.144 [0.100, 0.204] & 0.143 & 0.140 \\
+Stacked frames, centre init & 1 & 0.775 [0.733, 0.836] & 0.853 [0.822, 0.879] & 0.828 & 0.176 [0.154, 0.199] & 0.619 & 0.175 \\
+ConvLSTM & 0 & -- & -- & -- & -- & -- & -- \\
+ConvLSTM + mono ($\lambda$=1) & 0 & -- & -- & -- & -- & -- & -- \\
+\bottomrule
+\end{tabular}

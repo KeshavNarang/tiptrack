@@ -49,6 +49,7 @@ def report(a, D=None):
     md += label_tables(a, D, res)
     if len(R):
         md += main_tables(R, F, res)
+        md += report_tables(R, F, res)
         md += ablation_table(R, F, res, "arch", "clstm_base_s0", "ConvLSTM k=2, bottleneck (reference)", "tab_arch")
         md += ablation_table(R, F, res, "loss", "clstm_base_s0", "ConvLSTM, no mono loss (reference)", "tab_loss",
                              extra=[("clstmmono_base_s0", "$\\lambda$=1")])
@@ -85,6 +86,20 @@ def cluster_boot(df, col, rng=None):
     idx = rng.integers(0, len(s), size=(B_BOOT, len(s)))
     boots = s[idx].sum(1) / n[idx].sum(1)
     return float(s.sum() / n.sum()), float(np.percentile(boots, 2.5)), float(np.percentile(boots, 97.5))
+
+
+def pooled_dice(df, rng=None):
+    """Pixel-pooled Dice (2*sum inter / sum(pred+label)) with rhizotron-level bootstrap CI.
+    Frame-mean Dice weights a near-empty early frame like a mature one; pooled Dice weights by root area."""
+    d = df.copy()
+    if "inter" not in d:
+        d["inter"] = d["recall"] * d["lab_area"]
+    g = d.groupby("rz").agg(i=("inter", "sum"), s=("pred_area", "sum"), l=("lab_area", "sum"))
+    num, den = 2 * g.i.values, (g.s + g.l).values
+    rng = rng or np.random.default_rng(0)
+    idx = rng.integers(0, len(num), size=(B_BOOT, len(num)))
+    b = num[idx].sum(1) / den[idx].sum(1)
+    return float(num.sum() / den.sum()), float(np.percentile(b, 2.5)), float(np.percentile(b, 97.5))
 
 
 def paired(fa, fb, col):
@@ -194,18 +209,19 @@ MAIN_ROWS = ["U-Net (single frame)", "Stacked frames, centre init", "ConvLSTM", 
 
 
 def main_tables(R, F, res):
-    hdr = ["Method", "Seeds", "Dice $\\uparrow$", "clDice $\\uparrow$", "Vanish $\\downarrow$", "Vanish/label $\\downarrow$", "Skel. vanish $\\downarrow$"]
+    hdr = ["Method", "Seeds", "Dice $\\uparrow$", "Pooled Dice $\\uparrow$", "clDice $\\uparrow$", "Vanish $\\downarrow$", "Vanish/label $\\downarrow$", "Skel. vanish $\\downarrow$"]
     rows, avg = [], {}
     for row in MAIN_ROWS:
         ns = names_for(R, row, "main")
         if not ns:
-            rows.append([row, 0] + ["--"] * 5); continue
+            rows.append([row, 0] + ["--"] * 6); continue
         fa = seed_avg(F, ns); avg[row] = fa
         sd = R[R.run.isin(ns)]
         sdd = f" ± {sd.test_dice.std():.3f}" if len(ns) > 1 else ""
-        rows.append([row, len(ns), fci(*cluster_boot(fa, "dice")) + sdd, f3(fa.cldice.mean()),
+        fsum = F[F.run.isin(ns)].groupby(["rz", "t"], as_index=False)[["pred_area", "lab_area", "recall"] + (["inter"] if "inter" in F else [])].mean()
+        rows.append([row, len(ns), fci(*cluster_boot(fa, "dice")) + sdd, fci(*pooled_dice(fsum)), f3(fa.cldice.mean()),
                      fci(*cluster_boot(fa, "vanish")), f3(fa.vanish_per_label.mean()), f3(fa.vanish_skel.mean())])
-    write_tex(res / "tab_main.tex", hdr, rows, "lcccccc")
+    write_tex(res / "tab_main.tex", hdr, rows, "lccccccc")
     out = ["\n## Main results (test: R010+R040 of HL06/HL11/HL15, 93 frames; mean over seeds, rhizotron-bootstrap 95% CI, ± = s.d. over seeds)\n",
            md_table(hdr, rows)]
     # significance vs U-Net
@@ -457,7 +473,7 @@ def qualitative(a, D, R, F, res, best):
     v = RA.vanished(Mb[rz][t], Mb[rz][t + 1])
     dens = uniform_filter(v.astype(np.float32), 64)
     cy, cx = np.unravel_index(np.argmax(dens), dens.shape)
-    H, W = v.shape; c = QUAL_CROP
+    H, W = v.shape; c = min(QUAL_CROP, H, W)
     y0 = int(np.clip(cy - c // 2, 0, H - c)); x0 = int(np.clip(cx - c // 2, 0, W - c)); sl = (slice(y0, y0 + c), slice(x0, x0 + c))
     if D is None:
         import tiptrack as TT
@@ -488,3 +504,78 @@ def qualitative(a, D, R, F, res, best):
     json.dump(dict(rz=rz, t=t, crop=[y0, x0, c], baseline="unet_base_s0", best=best, rule="frame with most U-Net vanished px on test"),
               open(res / "figures" / "qualitative_vanish.json", "w"), indent=1)
     return ["\n![qualitative](figures/qualitative_vanish.png)\n"]
+
+
+# ----------------------------------------------------------------------------- compact tables for the 5-page report
+LABEL_ROWS = [("sato", "Sato pseudo-labels (reference)"), ("fused_c2", "Temporally fused labels")]
+
+
+def report_tables(R, F, res):
+    """tab_report_main.tex (main comparison, seeds averaged) and tab_report_ablate.tex (seed-0 ablations vs. a reference)."""
+    import pandas as pd
+    out = []
+    L = pd.read_csv(res / "label_vanish_frames.csv") if (res / "label_vanish_frames.csv").exists() else None
+    rows = []
+    if L is not None:
+        for nm, lab in LABEL_ROWS:
+            te = L[(L.labels == nm) & (L.split == "test")]
+            if len(te):
+                rows.append([lab, "--", "--", "--", "--", fci(*cluster_boot(te, "vanish")), f3(float(np.nanmean(te.vanish_per_label)))])
+    rows.append("MIDRULE")
+    base = None; comps = []
+    for row in MAIN_ROWS:
+        ns = names_for(R, row, "main")
+        if not ns:
+            rows.append([row, "0", "--", "--", "--", "--", "--"]); continue
+        fa = seed_avg(F, ns)
+        fsum = F[F.run.isin(ns)].groupby(["rz", "t"], as_index=False)[["pred_area", "lab_area", "recall"] + (["inter"] if "inter" in F else [])].mean()
+        if base is None:
+            base = fa
+        rows.append([row, str(len(ns)), fci(*cluster_boot(fa, "dice")), f3(pooled_dice(fsum)[0]), f3(fa.cldice.mean()),
+                     fci(*cluster_boot(fa, "vanish")), f3(fa.vanish_per_label.mean())])
+    hdr = ["Method", "Seeds", "Dice [95\\% CI]", "Pooled Dice", "clDice", "Vanish [95\\% CI] $\\downarrow$", "Van./label $\\downarrow$"]
+    write_tex(res / "tab_report_main.tex", hdr, rows, "lcccccc")
+    out += ["\n## Report table: main\n", md_table(hdr, rows)]
+
+    # ablations: each block compared with its own reference run, Holm over the whole table
+    blocks = [("Labels (ConvLSTM + mono)", "clstmmono_base_s0", ["clstmmono_fused_s0", "clstmmono_self_s0"]),
+              ("Labels (U-Net)", "unet_base_s0", ["unet_fused_s0"]),
+              ("Architecture (vs. ConvLSTM $k$=2)", "clstm_base_s0", ["clstm_k1_s0", "clstm_k4_s0", "clstm_ms_s0", "clstm_bidir_s0"]),
+              ("Stacked-frame init (vs. centre init)", "stackc_base_s0", ["stacka_base_s0"]),
+              ("Loss (vs. ConvLSTM, $\\lambda$=0 unpaired)", "clstm_base_s0", ["clstmpair_l0_s0", "clstmmono_l0.1_s0", "clstmmono_l0.3_s0",
+                                                                   "clstmmono_base_s0", "clstmmono_l3_s0", "clstmmono_warm_s0", "clstm_cldice_s0"])]
+    done = set(R.run)
+    label = {"clstmmono_fused_s0": "Fused labels", "clstmmono_self_s0": "Fused + self-training", "unet_fused_s0": "Fused labels",
+             "clstm_k1_s0": "$k$=1", "clstm_k4_s0": "$k$=4", "clstm_ms_s0": "Multi-scale ConvLSTM", "clstm_bidir_s0": "Bidirectional (uses $t$+1)",
+             "stacka_base_s0": "Average init (milestone)", "clstmpair_l0_s0": "Paired frames, $\\lambda$=0", "clstmmono_l0.1_s0": "$\\lambda$=0.1",
+             "clstmmono_l0.3_s0": "$\\lambda$=0.3", "clstmmono_base_s0": "$\\lambda$=1", "clstmmono_l3_s0": "$\\lambda$=3",
+             "clstmmono_warm_s0": "$\\lambda$=1, warm-up", "clstm_cldice_s0": "Soft-clDice loss"}
+    items = []
+    for title, ref, names in blocks:
+        got = [n for n in names if n in done]
+        if ref in done and got:
+            items.append((title, ref, got))
+    if not items:
+        return out
+    tests = []
+    for title, ref, got in items:
+        fr = F[F.run == ref]
+        for n in got:
+            f = F[F.run == n]
+            tests.append((n, paired(f, fr, "dice"), paired(f, fr, "vanish")))
+    ph = holm([t[1]["p"] for t in tests] + [t[2]["p"] for t in tests]); k = len(tests)
+    P = {t[0] + "|" + str(i): None for i, t in enumerate(tests)}
+    rows = []; i = 0
+    for title, ref, got in items:
+        rf = F[F.run == ref]
+        rows.append(["\\textit{" + title + "}", "", "", "", ""])
+        rows.append(["\\quad reference", f3(rf.dice.mean()), f3(rf.vanish.mean()), "--", "--"])
+        for n in got:
+            f = F[F.run == n]; _, d, v = tests[i]
+            rows.append(["\\quad " + label.get(n, n), f3(f.dice.mean()), f3(f.vanish.mean()),
+                         f"{d['diff']:+.3f} ({fp(ph[i])})", f"{v['diff']:+.3f} ({fp(ph[k + i])})"])
+            i += 1
+    hdr = ["Variant (seed 0)", "Dice", "Vanish $\\downarrow$", "$\\Delta$Dice ($p_{Holm}$)", "$\\Delta$Vanish ($p_{Holm}$)"]
+    write_tex(res / "tab_report_ablate.tex", hdr, rows, "lcccc")
+    out += ["\n## Report table: ablations (Holm over all rows)\n", md_table(hdr, rows)]
+    return out

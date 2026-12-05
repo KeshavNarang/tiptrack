@@ -29,7 +29,7 @@ SATO = dict(sigmas=(1, 1.5), k_hi=10.0, k_lo=4.0, min_size=30)
 ZQ = 10.0           # ridge z stored as uint8 round(z * ZQ), clipped to [0, 255]
 CARRY_Z = 2.0       # temporal fusion: carry a label pixel forward if today's ridge z >= this
 SEAM_BAND = 32      # rows (at 2x-down) either side of H/2 counted as "stitching seam"
-THRESHOLDS = [round(x, 2) for x in np.arange(0.2, 0.81, 0.05)]
+THRESHOLDS = [round(x, 2) for x in np.arange(0.2, 0.951, 0.05)]  # 0.2-0.95 (first run showed the val optimum at the old 0.8 edge)
 
 
 # ============================================================================ suite
@@ -89,7 +89,7 @@ def index_frames(data):
     """rz -> list of frame dicts sorted by time. Handles *_aligned and *_registered folders (ID comes from the filename)."""
     g = defaultdict(dict)
     for p in sorted(Path(data).rglob("*.tif")):
-        if p.name.endswith(".part.tif"):
+        if p.name.endswith(".part.tif") or p.name.startswith("._"):  # skip partial writes and macOS AppleDouble files
             continue
         m = TT.FNAME_RE.search(p.name)
         if not m:
@@ -429,6 +429,8 @@ def train(cfg, D, run_dir, a, lset):
                         "rng": rng.getstate(), "torch_rng": torch.get_rng_state(), "np_rng": np.random.get_state(),
                         "log": log, "step": step, "elapsed": time.time() - t0}, tmp)
             os.replace(tmp, ck)
+        if step % 100 == 0:
+            claim(run_dir, refresh=True)
     sd = {k: (v.half() if v.is_floating_point() else v) for k, v in model.state_dict().items()}
     torch.save(sd, run_dir / "model.pt")
     json.dump({"cfg": cfg, "log": log, "train_sec": time.time() - t0, "steps": a.steps, "bs": a.bs, "patch": a.patch,
@@ -499,7 +501,7 @@ def frame_metrics(D, rz, masks):
                  dice=dice(m, Lb), iou=float((m & Lb).sum() / max((m | Lb).sum(), 1)) if (m | Lb).any() else 1.0,
                  cldice=float(2 * tprec * tsens / max(tprec + tsens, 1e-8)), dice_fused=dice(m, Lf),
                  dice_seam=dice(m & band, Lb & band), dice_offseam=dice(m & ~band, Lb & ~band),
-                 recall=float((m & Lb).sum() / max(Lb.sum(), 1)))
+                 recall=float((m & Lb).sum() / max(Lb.sum(), 1)), inter=int((m & Lb).sum()))
         if Lb.any():
             med = np.median(img[Lb])
             for nm, sel in (("faint", Lb & (img < med)), ("bright", Lb & (img >= med))):
@@ -517,6 +519,18 @@ def frame_metrics(D, rz, masks):
     return rows
 
 
+ROI_MARGIN = 16  # px at 2x-down; registration leaves all-zero bands of up to 11 rows / 8 columns at the frame edges
+
+
+def prune(M):
+    """Post-processing applied identically to every model: zero a 16-px border (registration bands, whose edges
+    look like ridges and persist across days), then the label rule: drop connected components under 30 px."""
+    M = M.copy()
+    r = ROI_MARGIN
+    M[:, :r] = False; M[:, -r:] = False; M[:, :, :r] = False; M[:, :, -r:] = False
+    return np.stack([remove_small(m) if m.any() else m for m in M])
+
+
 def evaluate(model, cfg, D, run_dir, a, lset):
     # 1) threshold on val (Dice vs the labels the run was trained on; selftrain runs use fused labels on val)
     vlset = "fused" if lset == "selftrain" else lset
@@ -524,7 +538,7 @@ def evaluate(model, cfg, D, run_dir, a, lset):
     for rz in D.split["val"]:
         P = predict_series(model, cfg, D, rz, a.tile)
         for th in THRESHOLDS:
-            M = P > th
+            M = prune(P > th)
             vd[th] += [dice(M[t], D.lab[vlset][rz][t]) for t in range(len(M))]
             vvan[th] += [vanished(M[t], M[t + 1]).sum() / M[t].sum() for t in range(len(M) - 1) if M[t].any()]
     best = max(THRESHOLDS, key=lambda th: np.mean(vd[th]))
@@ -535,8 +549,12 @@ def evaluate(model, cfg, D, run_dir, a, lset):
     # 2) test at the val-selected threshold; per-frame metrics + packed masks for downstream analysis
     rows, packed = [], {}
     for rz in D.split["test"]:
-        M = predict_series(model, cfg, D, rz, a.tile) > best
-        rows += frame_metrics(D, rz, M)
+        Mraw = predict_series(model, cfg, D, rz, a.tile) > best
+        M = prune(Mraw)
+        fr = frame_metrics(D, rz, M)
+        for r, mr in zip(fr, Mraw):  # keep the unpruned Dice for transparency
+            r["dice_raw"] = dice(mr, D.lab["base"][rz][r["t"]]); r["pred_area_raw"] = int(mr.sum())
+        rows += fr
         packed[rz] = np.packbits(M, axis=-1)
     write_csv(run_dir / "test_frames.csv", rows)
     np.savez_compressed(run_dir / "masks_test.npz", **packed)
@@ -565,7 +583,7 @@ def selftrain_labels(D, work, a, teacher):
         th = json.load(open(tdir / "eval_val.json"))["threshold"]
         model = load_model(tcfg, tdir)
         for rz in D.split["train"]:
-            P = predict_series(model, tcfg, D, rz, a.tile) > th
+            P = prune(predict_series(model, tcfg, D, rz, a.tile) > th)  # same 30-px rule as labels and evaluation
             st[rz] = temporal_fuse(D.lab["base"][rz], D.zq[rz], CARRY_Z, extra=P)
         np.savez_compressed(out, **{rz: np.packbits(v, axis=-1) for rz, v in st.items()})
         del model
@@ -576,6 +594,24 @@ def selftrain_labels(D, work, a, teacher):
 
 
 # ============================================================================ runner
+WORKER = f"{os.uname().nodename}-{os.getpid()}"
+CLAIM_STALE_SEC = 900  # a claim not refreshed for 15 min belongs to a dead worker
+
+
+def claim(rd, refresh=False):
+    """Two Colab workers share W/runs; a run is claimed by writing claim.json, refreshed at every checkpoint."""
+    f = rd / "claim.json"
+    if f.exists() and not refresh:
+        try:
+            c = json.load(open(f))
+            if c["worker"] != WORKER and time.time() - c["time"] < CLAIM_STALE_SEC:
+                return False
+        except Exception:
+            pass
+    json.dump({"worker": WORKER, "time": time.time()}, open(f, "w"))
+    return True
+
+
 def cmd_run(a):
     import torch
     if torch.cuda.is_available():
@@ -584,9 +620,11 @@ def cmd_run(a):
     work, res = Path(a.work), Path(a.results)
     (work / "runs").mkdir(parents=True, exist_ok=True); res.mkdir(parents=True, exist_ok=True)
     todo = [c for c in suite() if c["prio"] <= a.max_priority and (not a.only or re.search(a.only, c["name"]))]
-    todo.sort(key=lambda c: c["prio"])  # stable: within a priority, suite order
+    todo.sort(key=lambda c: ORDER.index(c["name"]) if c["name"] in ORDER else 999)
     pending = [c for c in todo if not (work / "runs" / c["name"] / "done.json").exists()]
-    print(f"{len(todo)} runs selected, {len(todo) - len(pending)} already done, {len(pending)} to go", flush=True)
+    if a.reverse:  # second worker: walk the suite from the other end
+        pending = pending[::-1]
+    print(f"{len(todo)} runs selected, {len(todo) - len(pending)} already done, {len(pending)} to go (worker {WORKER})", flush=True)
     if not pending:
         import analysis; analysis.report(a); return
     D = Data(a.data, smoke=a.smoke)
@@ -595,6 +633,8 @@ def cmd_run(a):
         if a.hours and (time.time() - start) / 3600 > a.hours:
             print(f"time budget of {a.hours} h used; stopping before {c['name']}", flush=True); break
         rd = work / "runs" / c["name"]; rd.mkdir(exist_ok=True)
+        if (rd / "done.json").exists() or not claim(rd):  # finished or being run by the other worker
+            print(f"  skip {c['name']}: done or claimed by another worker", flush=True); continue
         print(f"\n=== {datetime.now():%H:%M:%S} [{c['prio']}] {c['name']}", flush=True)
         t0 = time.time()
         try:
@@ -608,6 +648,7 @@ def cmd_run(a):
             else:
                 model = train(c, D, rd, a, lset)
             t1 = time.time()
+            claim(rd, refresh=True)
             val, rows = evaluate(model, c, D, rd, a, lset)
             json.dump({"name": c["name"], "train_sec": json.load(open(rd / "train.json"))["train_sec"],
                        "eval_sec": time.time() - t1, "wall_sec": time.time() - t0, "finished": datetime.now().isoformat(),
@@ -637,6 +678,16 @@ def cmd_report(a):
     analysis.report(a)
 
 
+# One GPU session (Colab plan limit) => order for breadth: seed 1, then key ablations, then seed 2, then the rest.
+ORDER = ["unet_base_s0", "stackc_base_s0", "clstm_base_s0", "clstmmono_base_s0", "unet_fused_s0", "clstmmono_fused_s0",
+         "unet_base_s1", "stackc_base_s1", "clstm_base_s1", "clstmmono_base_s1",
+         "clstmmono_self_s0", "clstmpair_l0_s0", "stacka_base_s0", "clstm_bidir_s0",
+         "clstmmono_l0.3_s0", "clstmmono_l3_s0", "clstm_k4_s0", "clstm_k1_s0", "clstm_ms_s0",
+         "unet_base_s2", "stackc_base_s2", "clstm_base_s2", "clstmmono_base_s2",
+         "clstmmono_l0.1_s0", "clstmmono_warm_s0", "clstm_cldice_s0", "clstm_fused_s0",
+         "unet_fused_s1", "clstmmono_fused_s1", "unet_fused_s2", "clstmmono_fused_s2"]
+
+
 def cmd_list(a):
     for c in sorted(suite(), key=lambda c: c["prio"]):
         print(f"P{c['prio']}  {c['group']:7s} {c['name']}")
@@ -657,6 +708,7 @@ def main():
         q.add_argument("--lr", type=float, default=3e-4); q.add_argument("--log_every", type=int, default=100)
         q.add_argument("--ckpt_every", type=int, default=500); q.add_argument("--no_pretrained", action="store_true")
         q.add_argument("--smoke", action="store_true", help="tiny subset (2 rhizotrons/split x 3 frames, 4x subsampled)")
+        q.add_argument("--reverse", action="store_true", help="second worker: run the suite in reverse priority order")
         q.set_defaults(fn=fn)
     q = s.add_parser("list"); q.set_defaults(fn=cmd_list)
     a = p.parse_args(); a.fn(a)

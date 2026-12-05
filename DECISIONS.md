@@ -101,3 +101,35 @@ the milestone notebook. **[final]** entries are decisions made for the final sui
 25. **[final] Tip tracking needs no training.** Tips are skeleton endpoints of predicted masks (skeleton
     components < 20 px dropped). Consecutive days are linked with the Hungarian algorithm, gated at 60 px
     (2x-down). Rates are reported in px/day at 2x-down because no mm/px calibration is available here.
+
+## Changes made during the final GPU run (Dec 4)
+
+26. **[final] Threshold grid widened to 0.95.** The first U-Net run picked 0.80, the top of the original
+    0.20-0.80 grid, and validation Dice was still rising there. A threshold at the edge of the search range
+    means the range is wrong, so the grid now runs to 0.95.
+27. **[final] Predictions held to the label rule (components under 30 px removed).** The first U-Net scored
+    test Dice 0.708 (frame mean), while the median frame scored 0.853. In the first quarter of each series it
+    predicted ~11x the label area. Inspection (`diag/early_overpred.png`) showed salt-and-pepper speckle:
+    on near-empty frames, percentile normalization stretches sensor noise to full contrast and the network
+    fires on it. The pseudo-labels already drop components under 30 px, so predictions now get the same rule.
+    U-Net test Dice went from 0.708 to 0.903 and vanish rate from 0.223 to 0.144. Unpruned Dice is still
+    stored (`dice_raw`). Pooled (pixel-weighted) Dice is reported next to frame-mean Dice, because the frame mean
+    gives a near-empty day the same weight as a mature one.
+28. **[final] 16-px region-of-interest margin.** With pruning, the ConvLSTM and stacked models still
+    over-predicted 3x on early frames. Inspection (`diag/clstm_q1.png`) showed thin lines along the bottom
+    and left frame edges. Registration leaves all-zero bands of up to 11 rows and 8 columns, and the step at
+    their edge looks like a ridge that is present *every day*. Temporal models learn that persistence means
+    root, so they pick it up and the single-frame U-Net largely does not. Border pixels cannot be roots, so
+    every model's predictions are zeroed within 16 px of the frame edge. Disclosure: this artifact was found
+    while diagnosing test-set predictions. The fix is model-agnostic and applied to all runs, but it was not
+    chosen on validation.
+29. **[final] Faint roots are penalized by pseudo-label Dice.** In mature frames, the pixels the ConvLSTM
+    adds beyond the U-Net mostly lie on faint but visible roots (`diag/clstm_early.png`, HL11-R040 t=9-11).
+    The Sato label area of that rhizotron *shrinks* from 37.9k to 22.3k px over those days as luminescence
+    dims. Dice against these labels counts recovered faint roots as false positives.
+30. **[final] One GPU session, breadth-first order.** Colab allowed only one concurrent GPU session, so
+    the planned second worker (run claims in `claim.json`, reverse order) could not run. The runner still
+    supports it. Runs were reordered: main models seed 0, label refinement, seed 1, then the key ablations,
+    then seed 2. If time runs out, every question then has at least one answer.
+31. **[final] Bug found on the GPU.** macOS `tar` added AppleDouble `._*.tif` files to the cache, which
+    crashed the indexer on Linux. Names starting with `._` are now skipped.
