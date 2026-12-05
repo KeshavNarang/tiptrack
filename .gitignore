@@ -1,0 +1,12 @@
+Col0_TL/
+cache/
+drive_upload/
+work*/
+smoke/
+.venv/
+*.tar
+*.pt
+*.npz
+*.log
+__pycache__/
+.DS_Store
