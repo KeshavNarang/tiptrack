@@ -1,14 +1,14 @@
 # Evidence brief for the Analysis section (auto-generated from finished runs)
 
-Finished runs: 11 (clstm_base_s0, clstm_base_s1, clstmmono_base_s0, clstmmono_base_s1, clstmmono_fused_s0, clstmmono_self_s0, stackc_base_s0, stackc_base_s1, unet_base_s0, unet_base_s1, unet_fused_s0)
+Finished runs: 13 (clstm_base_s0, clstm_base_s1, clstmmono_base_s0, clstmmono_base_s1, clstmmono_fused_s0, clstmmono_self_s0, clstmpair_l0_s0, stacka_base_s0, stackc_base_s0, stackc_base_s1, unet_base_s0, unet_base_s1, unet_fused_s0)
 
 ## 1. Two training outcomes, visible on validation
 
-Runs whose validation-selected threshold is >= 0.9: 8; < 0.9: 3.
+Runs whose validation-selected threshold is >= 0.9: 10; < 0.9: 3.
 
-- Early-frame (first quarter) test Dice: 0.720 (thr >= 0.9) vs 0.871 (thr < 0.9).
-- Later-frame test Dice: 0.875 vs 0.904.
-- Predicted / label area in early frames: 0.85 vs 0.87.
+- Early-frame (first quarter) test Dice: 0.707 (thr >= 0.9) vs 0.871 (thr < 0.9).
+- Later-frame test Dice: 0.871 vs 0.904.
+- Predicted / label area in early frames: 0.87 vs 0.87.
 
 
 | run                |   thr |   val_dice |   test_dice |   early_dice |   late_dice |   early_area_ratio |
@@ -19,6 +19,8 @@ Runs whose validation-selected threshold is >= 0.9: 8; < 0.9: 3.
 | clstmmono_base_s1  |  0.95 |      0.757 |       0.836 |        0.726 |       0.878 |              0.834 |
 | clstmmono_fused_s0 |  0.95 |      0.764 |       0.836 |        0.743 |       0.872 |              0.858 |
 | clstmmono_self_s0  |  0.9  |      0.78  |       0.843 |        0.779 |       0.868 |              0.893 |
+| clstmpair_l0_s0    |  0.95 |      0.749 |       0.824 |        0.679 |       0.88  |              0.851 |
+| stacka_base_s0     |  0.95 |      0.705 |       0.774 |        0.63  |       0.83  |              0.985 |
 | stackc_base_s0     |  0.7  |      0.855 |       0.88  |        0.862 |       0.887 |              0.817 |
 | stackc_base_s1     |  0.95 |      0.764 |       0.837 |        0.721 |       0.882 |              0.81  |
 | unet_base_s0       |  0.5  |      0.867 |       0.902 |        0.874 |       0.913 |              0.885 |
@@ -39,6 +41,10 @@ Runs whose validation-selected threshold is >= 0.9: 8; < 0.9: 3.
 - clstmmono_fused_s0: Spearman rho(model vanish, label vanish) = 0.74; rho(model vanish, label-area drop t->t+1) = 0.23 (n = 87 transitions)
 
 - clstmmono_self_s0: Spearman rho(model vanish, label vanish) = 0.76; rho(model vanish, label-area drop t->t+1) = 0.26 (n = 87 transitions)
+
+- clstmpair_l0_s0: Spearman rho(model vanish, label vanish) = 0.68; rho(model vanish, label-area drop t->t+1) = 0.18 (n = 87 transitions)
+
+- stacka_base_s0: Spearman rho(model vanish, label vanish) = 0.56; rho(model vanish, label-area drop t->t+1) = 0.06 (n = 87 transitions)
 
 - stackc_base_s0: Spearman rho(model vanish, label vanish) = 0.83; rho(model vanish, label-area drop t->t+1) = 0.58 (n = 87 transitions)
 
@@ -61,6 +67,8 @@ Runs whose validation-selected threshold is >= 0.9: 8; < 0.9: 3.
 | clstmmono_base_s1  |          0.84  |           0.979 |       0.839 |          0.836 |          0.207 |         0.142 |
 | clstmmono_fused_s0 |          0.853 |           0.982 |       0.789 |          0.837 |          0.183 |         0.12  |
 | clstmmono_self_s0  |          0.888 |           0.987 |       0.822 |          0.844 |          0.164 |         0.115 |
+| clstmpair_l0_s0    |          0.825 |           0.974 |       0.807 |          0.824 |          0.274 |         0.142 |
+| stacka_base_s0     |          0.836 |           0.974 |       0.784 |          0.774 |          0.238 |         0.134 |
 | stackc_base_s0     |          0.688 |           0.934 |       0.853 |          0.881 |          0.116 |         0.151 |
 | stackc_base_s1     |          0.788 |           0.971 |       0.855 |          0.837 |          0.227 |         0.137 |
 | unet_base_s0       |          0.785 |           0.956 |       0.883 |          0.902 |          0.119 |         0.153 |
@@ -78,6 +86,8 @@ Runs whose validation-selected threshold is >= 0.9: 8; < 0.9: 3.
 | clstmmono_base_s1  |                      0.33  |             1.07  |    0.161 |              0.3   |         0.157 |
 | clstmmono_fused_s0 |                      0.426 |             1.081 |    0.139 |              0.253 |         0.137 |
 | clstmmono_self_s0  |                      0.436 |             1.154 |    0.13  |              0.258 |         0.126 |
+| clstmpair_l0_s0    |                      0.436 |             1.034 |    0.181 |              0.573 |         0.184 |
+| stacka_base_s0     |                      0.45  |             1.217 |    0.165 |              0.508 |         0.17  |
 | stackc_base_s0     |                     -0.331 |             0.864 |    0.141 |              0.126 |         0.14  |
 | stackc_base_s1     |                      0.469 |             0.983 |    0.164 |              0.261 |         0.166 |
 | unet_base_s0       |                     -0.361 |             0.933 |    0.143 |              0.142 |         0.139 |

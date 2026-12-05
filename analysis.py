@@ -496,17 +496,17 @@ def qualitative(a, D, R, F, res, best):
         o[m1] = [0.85, 0.85, 0.85]; o[m0 & ~van & ~m1] = [0.5, 0.5, 0.9]; o[van] = [1.0, 0.1, 0.1]
         return o, int(van.sum()), int(m0.sum())
     ob, vb, nb = ov(Mb); ox, vx, nx = ov(Mx)
-    fig, ax = plt.subplots(1, 4, figsize=(11, 3.1))
+    fig, ax = plt.subplots(1, 4, figsize=(11, 2.75))
     g = lambda im: np.clip(im, 0, 1) ** 0.5
     ax[0].imshow(g(I0), cmap="gray"); ax[0].set_title(f"frame t (day {D.idx[rz][t]['hours'] / 24:.1f})" if D else "frame t", fontsize=9)
     ax[1].imshow(g(I1), cmap="gray"); ax[1].set_title("frame t+1", fontsize=9)
-    ax[2].imshow(ob); ax[2].set_title(f"U-Net: {vb} of {nb} px vanish", fontsize=9)
-    ax[3].imshow(ox); ax[3].set_title(f"{R[R.run == best].row.iloc[0].replace('$', '').replace(chr(92) + 'lambda', 'λ')}: {vx} of {nx} px vanish", fontsize=9)
+    ax[2].imshow(ob); ax[2].set_title(f"U-Net: {vb}/{nb} px vanish", fontsize=9)
+    ax[3].imshow(ox); ax[3].set_title(f"{R[R.run == best].row.iloc[0].split(',')[0].replace('$', '').replace(chr(92) + 'lambda', 'λ')}: {vx}/{nx} px vanish", fontsize=9)
     for x in ax:
         x.axis("off")
-    fig.suptitle(f"{rz}, t={t}->{t + 1}, crop rows {y0}-{y0 + c}, cols {x0}-{x0 + c} (2x-down). "
-                 "white: mask at t+1; red: predicted at t, gone at t+1", fontsize=8)
-    plt.tight_layout(); plt.savefig(res / "figures" / "qualitative_vanish.pdf"); plt.savefig(res / "figures" / "qualitative_vanish.png", dpi=170); plt.close()
+    # crop location and selection rule are saved to qualitative_vanish.json; the caption carries the legend
+    fig.subplots_adjust(left=0.005, right=0.995, top=0.88, bottom=0.01, wspace=0.03)
+    plt.savefig(res / "figures" / "qualitative_vanish.pdf"); plt.savefig(res / "figures" / "qualitative_vanish.png", dpi=170); plt.close()
     json.dump(dict(rz=rz, t=t, crop=[y0, x0, c], baseline="unet_base_s0", best=best, rule="frame with most U-Net vanished px on test"),
               open(res / "figures" / "qualitative_vanish.json", "w"), indent=1)
     return ["\n![qualitative](figures/qualitative_vanish.png)\n"]
@@ -550,12 +550,13 @@ def report_tables(R, F, res):
     out += ["\n## Report table: main\n", md_table(hdr, rows)]
 
     # ablations: each block compared with its own reference run, Holm over the whole table
-    blocks = [("Labels (ConvLSTM + mono)", "clstmmono_base_s0", ["clstmmono_fused_s0", "clstmmono_self_s0"]),
-              ("Labels (U-Net)", "unet_base_s0", ["unet_fused_s0"]),
-              ("Architecture (vs. ConvLSTM $k$=2)", "clstm_base_s0", ["clstm_k1_s0", "clstm_k4_s0", "clstm_ms_s0", "clstm_bidir_s0"]),
-              ("Stacked-frame init (vs. centre init)", "stackc_base_s0", ["stacka_base_s0"]),
-              ("Loss (vs. ConvLSTM, $\\lambda$=0 unpaired)", "clstm_base_s0", ["clstmpair_l0_s0", "clstmmono_l0.1_s0", "clstmmono_l0.3_s0",
-                                                                   "clstmmono_base_s0", "clstmmono_l3_s0", "clstmmono_warm_s0", "clstm_cldice_s0"])]
+    blocks = [("ConvLSTM + mono, Sato labels", "clstmmono_base_s0", ["clstmmono_fused_s0", "clstmmono_self_s0"]),
+              ("U-Net, Sato labels", "unet_base_s0", ["unet_fused_s0"]),
+              ("ConvLSTM, $k$=2, bottleneck", "clstm_base_s0", ["clstm_k1_s0", "clstm_k4_s0", "clstm_ms_s0", "clstm_bidir_s0"]),
+              ("Stacked frames, centre init", "stackc_base_s0", ["stacka_base_s0"]),
+              ("Paired frames, $\\lambda$=0 (control)", "clstmpair_l0_s0", ["clstmmono_l0.1_s0", "clstmmono_l0.3_s0",
+                                                                            "clstmmono_base_s0", "clstmmono_l3_s0", "clstmmono_warm_s0"]),
+              ("ConvLSTM (topology-loss ref.)", "clstm_base_s0", ["clstm_cldice_s0"])]
     done = set(R.run)
     label = {"clstmmono_fused_s0": "Fused labels", "clstmmono_self_s0": "Fused + self-training", "unet_fused_s0": "Fused labels",
              "clstm_k1_s0": "$k$=1", "clstm_k4_s0": "$k$=4", "clstm_ms_s0": "Multi-scale ConvLSTM", "clstm_bidir_s0": "Bidirectional (uses $t$+1)",
@@ -582,8 +583,7 @@ def report_tables(R, F, res):
         rf = F[F.run == ref]
         late = lambda f: f[f.t / (f["T"] - 1).clip(lower=1) > 0.25]
         thr = lambda n: f"{float(R[R.run == n].threshold.iloc[0]):.2f}"
-        rows.append(["\\textit{" + title + "}", "", "", "", "", "", "", ""])
-        rows.append(["\\quad reference", f3(rf.dice.mean()), f3(late(rf).dice.mean()), f3(rf.vanish.mean()), f3(late(rf).vanish.mean()), thr(ref), "--", "--"])
+        rows.append(["\\textit{" + title + "}", f3(rf.dice.mean()), f3(late(rf).dice.mean()), f3(rf.vanish.mean()), f3(late(rf).vanish.mean()), thr(ref), "--", "--"])
         for n in got:
             f = F[F.run == n]; _, d, v = tests[i]
             rows.append(["\\quad " + label.get(n, n), f3(f.dice.mean()), f3(late(f).dice.mean()), f3(f.vanish.mean()), f3(late(f).vanish.mean()), thr(n),

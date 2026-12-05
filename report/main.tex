@@ -47,60 +47,42 @@
 \begin{abstract}
 GLO-Roots makes living roots of soil-grown \emph{Arabidopsis} glow, and a robot images each plant daily for weeks, yet current analysis segments every frame on its own.
 Per-frame labels flicker as a result: 14.6\% of root pixels in a ridge-filter mask have no root within one pixel on the next day, although roots do not disappear.
-I study whether temporal context fixes this, comparing a single-frame U-Net with stacked-frame and ConvLSTM U-Nets, a label-free monotonic growth loss, and temporal fusion of the pseudo-labels themselves, with three seeds, rhizotron-level bootstrap intervals, and Holm-corrected tests on six held-out rhizotrons.
+I study whether temporal context fixes this, comparing a single-frame U-Net with stacked-frame and ConvLSTM U-Nets, a label-free monotonic growth loss, and temporal fusion of the pseudo-labels themselves, with two seeds, rhizotron-level bootstrap intervals, and Holm-corrected tests on six held-out rhizotrons.
 Fusing labels forward in time, where the image still shows ridge evidence, nearly halves label flicker (vanish rate 0.146 $\to$ 0.082).
 Two evaluation fixes, removing sub-30-pixel components and masking registration borders, matter more than architecture: they raise single-frame U-Net Dice from 0.708 to 0.902, and with them, a seed-matched ConvLSTM is indistinguishable from the U-Net. % CHECK final
 The dominant remaining error is training-run-dependent over-segmentation of near-empty early frames, detectable on validation alone, and model flicker tracks the luminescence signal's own day-to-day drops (Spearman $\rho\approx0.8$). % CHECK final
 \end{abstract}
 
 \section{Introduction}
-Plants remodel their root system architecture (RSA) in response to water limitation, and this plasticity contributes to drought tolerance and yield \cite{dinneny2019developmental}.
-Because roots develop within opaque soil, these dynamics are difficult to observe directly.
-GLO-Roots \cite{rellan2015gloroots} grows \emph{Arabidopsis} in thin soil-filled rhizotrons and expresses a luciferase reporter in the roots; once the substrate luciferin is supplied, living roots emit light that a low-light camera records through the transparent face of the rhizotron.
-GLO-Bot, a robotic platform in the Dinneny Lab, automates this at scale: it handles up to 96 rhizotrons and images each root system repeatedly over several weeks \cite{larue2022globot}.
+Plants remodel their root system architecture in response to water limitation, which contributes to drought tolerance and yield \cite{dinneny2019developmental}, but roots grow inside opaque soil.
+GLO-Roots \cite{rellan2015gloroots} grows \emph{Arabidopsis} in thin soil-filled rhizotrons with a luciferase reporter, so living roots emit light that a low-light camera records, and GLO-Bot images up to 96 rhizotrons repeatedly over weeks \cite{larue2022globot}.
+Current analysis segments each frame independently with RootPainter \cite{smith2022rootpainter}, discarding the time series: a root whose luminescence weakens can vanish from the next day's mask although it persists, and root tips are never followed.
+The signal drifts across days, roots cover about 3\% of pixels, and no dense ground truth exists.
 
-The current analysis segments each frame independently with RootPainter \cite{smith2022rootpainter} and extracts static traits.
-This discards the temporal structure of the data.
-A root segment detected on one day can be missing from the next day's mask when its luminescence weakens, even though the root persists, and root tips, where growth and reorientation occur, are never followed over time.
-The signal also varies across days and rhizotrons, soil hides parts of each root, roots cover about 3\% of pixels, and no dense ground truth exists.
-
-The input to my model is a short sequence of co-registered luminescence frames from a single rhizotron, $x_{t-k},\dots,x_t$.
-A CNN encoder shared across frames, followed by a convolutional LSTM \cite{shi2015convlstm} and a U-Net decoder \cite{ronneberger2015unet}, outputs a binary root mask $\hat{y}_t$ for the latest frame.
-My core idea is that earlier days carry evidence about faint roots in the current frame, and that the biological prior ``roots persist'' can supervise the model without labels.
-My contributions are: (1) temporal fusion and one round of gated self-training for pseudo-labels, evaluated by the label-free vanish rate; (2) a controlled comparison of single-frame, stacked-frame, ConvLSTM, multi-scale and bidirectional models and of the monotonic growth loss (with a paired $\lambda{=}0$ control), with three seeds, rhizotron-level bootstrap intervals and Holm-corrected tests; (3) an error analysis that locates the remaining flicker in near-empty early frames and in day-to-day drops of the luminescence signal; and (4) training-free tip tracking on the predicted masks.
+The input to my models is a short sequence of co-registered frames $x_{t-k},\dots,x_t$ from one rhizotron; a shared CNN encoder, a convolutional LSTM \cite{shi2015convlstm} and a U-Net decoder \cite{ronneberger2015unet} output a root mask $\hat{y}_t$ for the latest frame.
+The core idea is that earlier days carry evidence about faint roots today, and that the prior ``roots persist'' can supervise without labels.
+My contributions are: (1) temporal fusion and one round of gated self-training for pseudo-labels, evaluated by the label-free vanish rate; (2) a controlled comparison of single-frame, stacked-frame, ConvLSTM, multi-scale and bidirectional models and of the monotonic growth loss (with a paired $\lambda{=}0$ control), with two seeds, rhizotron-level bootstrap intervals and Holm-corrected tests; (3) an error analysis that locates the remaining flicker in near-empty early frames and in day-to-day drops of the luminescence signal; and (4) training-free tip tracking on the predicted masks.
 
 \section{Related work}
-\paragraph{Root segmentation.}
-Classical approaches enhance thin curvilinear structures with Hessian-based line filters \cite{sato1998line,frangi1998vessel}; they need no labels but respond to noise and break at faint segments.
-\citet{smith2020unetroots} showed that a U-Net segments roots in soil images, and RootPainter \cite{smith2022rootpainter} made this practical with interactive corrective annotation; it is the tool the Dinneny Lab currently uses on GLO-Roots data.
-RootNav~2.0 \cite{yasrab2019rootnav} goes beyond pixels and extracts full root architectures with a CNN and path search.
-All of these operate on single images, so they cannot use the fact that a root seen yesterday is still there today.
-
-\paragraph{Temporal root phenotyping.}
-RootTrace \cite{french2009roottrace} tracked root tips over time with classical image analysis on agar plates.
-ChronoRoot \cite{gaggion2021chronoroot} is closest to my work: it segments infrared time-lapse images of plate-grown roots with deep networks and then enforces temporal consistency in post-processing.
-My setting is harder (soil-grown roots, a dim and drifting luminescence signal, and one image per day instead of every few minutes), and I put time inside the network and the loss instead of only in post-processing.
-
-\paragraph{Recurrent models for spatiotemporal data.}
-The ConvLSTM \cite{shi2015convlstm} replaces the matrix products of an LSTM with convolutions so the hidden state keeps a spatial layout; convolutional GRUs serve the same role for video representations \cite{ballas2016convgru}.
-I place a ConvLSTM at the U-Net bottleneck and compare it with the simplest alternative, stacking frames as input channels.
-For thin structures, clDice \cite{shit2021cldice} measures topology-aware overlap, and I use it as a metric.
-CenterNet \cite{zhou2019objects} detects objects as heatmap peaks and motivated the tip head I planned in the proposal.
+Hessian-based line filters \cite{sato1998line,frangi1998vessel} enhance thin curvilinear structures without labels but respond to noise and break at faint segments.
+U-Nets segment roots in soil images \cite{smith2020unetroots}; RootPainter \cite{smith2022rootpainter}, the tool the Dinneny Lab uses on GLO-Roots data, adds interactive corrective annotation, and RootNav~2.0 \cite{yasrab2019rootnav} extracts full architectures. All operate on single images.
+RootTrace \cite{french2009roottrace} tracked root tips on agar plates with classical image analysis, and ChronoRoot \cite{gaggion2021chronoroot} segments infrared time-lapse images of plate-grown roots and enforces temporal consistency in post-processing; my setting (soil, a dim and drifting luminescence signal, one image per day) is harder, and I put time into the network, the loss, and the labels.
+ConvLSTMs \cite{shi2015convlstm} and convolutional GRUs \cite{ballas2016convgru} keep a spatial hidden state for video; clDice \cite{shit2021cldice} is a topology-aware overlap measure and loss for thin structures, and CenterNet \cite{zhou2019objects} detects keypoints as heatmap peaks.
 
 \section{Dataset}
 \begin{figure}[t]
   \centering
   \setlength{\tabcolsep}{1pt}
   \begin{tabular}{cccccc}
-    \includegraphics[height=3.2cm]{figs/day1.png} &
-    \includegraphics[height=3.2cm]{figs/day2.png} &
-    \includegraphics[height=3.2cm]{figs/day3.png} &
-    \includegraphics[height=3.2cm]{figs/day4.png} &
-    \includegraphics[height=1.9cm]{figs/zoom.png} &
-    \includegraphics[height=1.9cm]{figs/zoom_label.png} \\
+    \includegraphics[height=2.2cm]{figs/day1.png} &
+    \includegraphics[height=2.2cm]{figs/day2.png} &
+    \includegraphics[height=2.2cm]{figs/day3.png} &
+    \includegraphics[height=2.2cm]{figs/day4.png} &
+    \includegraphics[height=1.3cm]{figs/zoom.png} &
+    \includegraphics[height=1.3cm]{figs/zoom_label.png} \\
     \scriptsize 01/25 & \scriptsize 01/30 & \scriptsize 02/05 & \scriptsize 02/12 & \scriptsize zoom (02/12) & \scriptsize pseudo-label
   \end{tabular}
-  \caption{Rhizotron HL06-R006 on four days after percentile normalization, and a zoom of the last day with its Sato pseudo-label in red. The two stitched camera fields differ in brightness, early frames are dominated by noise, and the pseudo-label keeps bright roots but drops faint ones.}
+  \caption{HL06-R006 on four days (percentile-normalized) and a zoom of the last day with its Sato pseudo-label (red). The stitched camera fields differ in brightness, early frames are mostly noise, and the label drops faint roots.}
   \label{fig:data}
 \end{figure}
 
@@ -111,19 +93,16 @@ I split by rhizotron so that no root system appears in two sets: in each experim
 
 \textbf{Pseudo-labels.}
 No dense ground truth exists, so for every frame I apply a multi-scale Sato ridge filter \cite{sato1998line} ($\sigma\in\{1,1.5\}$), threshold its response with hysteresis in robust $z$-units (median and MAD of the frame; high 10, low 4), and remove components under 30 pixels.
-Thresholding relative to each frame's own noise keeps early, nearly empty frames empty (0.004\% root pixels on day 1) while labeling about 3\% of pixels in mature frames.
-The labels capture bright roots but omit faint ones, which is the failure mode temporal context should fix.
-\TODO{If you hand-correct test frames in RootPainter, describe here: how many frames, which rhizotrons, roughly how long it took, and what fraction of pixels you added or removed relative to the pseudo-label.}
+Relative thresholds keep nearly empty early frames empty (0.004\% root pixels on day 1) and label about 3\% of pixels in mature frames; the labels capture bright roots but omit faint ones. No hand-corrected masks were produced in the time available, so overlap metrics measure agreement with these labels, and the label-free vanish rate is the primary consistency measure.
 
 \textbf{Preprocessing and augmentation.}
 Intensities are heavy-tailed and drift across days, so I normalize each frame to $[0,1]$ with its 1st and 99.8th percentiles and downsample by 2 ($2\times2$ block mean, to $2048\times1024$), which keeps roots 2--3 pixels wide.
-I train on $256\times256$ crops, half centered on a random root pixel to counter class imbalance, with horizontal flips and a random gamma in $[e^{-0.3},e^{0.3}]$ to mimic reporter brightness changes.
-For temporal models the same crop and augmentation are applied to every frame in the window.
+Training crops ($256\times256$) are half centered on a root pixel, with horizontal flips and a random gamma in $[e^{-0.3},e^{0.3}]$, applied identically to every frame of a window.
 
 \section{Methods}\label{sec:methods}
 \begin{figure}[t]
 \centering
-\begin{tikzpicture}[
+\begin{tikzpicture}[scale=0.85, transform shape,
   font=\scriptsize, >={Stealth[length=2mm]},
   frame/.style={draw, fill=gray!15, minimum width=0.9cm, minimum height=0.6cm},
   enc/.style={draw, fill=blue!12, minimum width=1.0cm, minimum height=0.6cm},
@@ -150,14 +129,12 @@ For temporal models the same crop and augmentation are applied to every frame in
   \draw[->] (d) -- (y);
   \draw[->, dashed] (x2.east) -| node[pos=0.25, above]{skips from frame $t$ only} (d.north);
 \end{tikzpicture}
-\caption{ConvLSTM U-Net with a shared ImageNet-pretrained ResNet-34 encoder $E$ and a U-Net decoder $D$. Skip connections come only from frame $t$ so fine detail stays aligned with the frame being segmented, while the recurrent state carries evidence from earlier days.}
+\caption{ConvLSTM U-Net: shared ImageNet ResNet-34 encoder $E$, U-Net decoder $D$, skips from frame $t$ only, recurrent state carrying evidence from earlier days.}
 \label{fig:arch}
 \end{figure}
 
 \textbf{Baselines.}
-(1) The Sato ridge filter with no learning.
-(2) A single-frame U-Net with a ResNet-34 encoder \cite{he2016deep} pretrained on ImageNet \cite{deng2009imagenet}, trained on the pseudo-labels; this is the deep learning counterpart of the current per-frame RootPainter pipeline \cite{smith2020unetroots,smith2022rootpainter}.
-I build all models with Segmentation Models PyTorch \cite{iakubovskii2019smp}.
+The Sato filter itself, and a single-frame U-Net with an ImageNet \cite{deng2009imagenet} ResNet-34 encoder \cite{he2016deep} trained on the pseudo-labels, the deep-learning counterpart of the per-frame RootPainter pipeline \cite{smith2020unetroots,smith2022rootpainter}; all models use Segmentation Models PyTorch \cite{iakubovskii2019smp}.
 
 \textbf{Temporal models.}
 Let $E$ be the shared encoder with deepest features $z_s=E(x_s)$.
@@ -166,12 +143,8 @@ The \emph{ConvLSTM} variant (Figure~\ref{fig:arch}) runs a ConvLSTM cell over th
 \begin{equation}
 (h_s, c_s) = \mathrm{ConvLSTM}(z_s, h_{s-1}, c_{s-1}), \quad s=t-k,\dots,t, \qquad \hat{y}_t = \sigma\big(D(\mathrm{skips}(x_t),\, h_t + z_t)\big).
 \end{equation}
-Inside the cell, the input, forget, and output gates and the candidate state are $3\times3$ convolutions of $[z_s, h_{s-1}]$, so the forget gate decides per location how much evidence from earlier days to keep.
-The residual $h_t+z_t$ means the model starts close to the single-frame U-Net and only has to learn what time adds.
-The cell has as many hidden channels as its input (512 at the bottleneck) and $3\times3$ kernels; I use $k=2$ unless stated.
-\emph{Variants.} A \emph{multi-scale} model places ConvLSTMs on the three deepest encoder levels (strides 8, 16, 32) instead of the bottleneck only.
-A \emph{bidirectional} model adds a backward cell that reads $x_{t+1}$; it is not causal but is valid for offline phenotyping, where the whole series exists.
-For the stacked model I compare two first-layer initializations: the milestone's, which spreads the pretrained filter evenly over the $k+1$ frames, and a \emph{centre} initialization that gives frame $t$ the full pretrained filter and the history channels zeros, so the model equals the single-frame U-Net at initialization and must learn to use history.
+Gates are $3\times3$ convolutions of $[z_s,h_{s-1}]$ with as many hidden channels as the input (512 at the bottleneck), so the forget gate decides per location how much evidence from earlier days to keep; the residual $h_t+z_t$ starts the model close to the single-frame U-Net. I use $k=2$ unless stated.
+Variants: a \emph{multi-scale} model with ConvLSTMs on the three deepest encoder levels; a \emph{bidirectional} model whose backward cell reads $x_{t+1}$ (valid offline); and, for stacking, the milestone's initialization (pretrained filter spread evenly over frames) versus a \emph{centre} initialization (full filter on frame $t$, zeros on history), which equals the U-Net at initialization.
 
 \textbf{Loss.}
 The segmentation loss is binary cross-entropy plus soft Dice, where the Dice term counters class imbalance:
@@ -183,50 +156,35 @@ Roots do not disappear between imaging sessions, so I add a monotonic growth los
 \mathcal{L}_{\mathrm{mono}} = \frac{1}{|\Omega|}\sum_{p\in\Omega}\max\big(0,\ \hat{y}_t(p)-\hat{y}_{t+1}(p)\big), \qquad
 \mathcal{L} = \mathcal{L}_{\mathrm{seg}}(\hat{y}_t,y_t) + \mathcal{L}_{\mathrm{seg}}(\hat{y}_{t+1},y_{t+1}) + \lambda\,\mathcal{L}_{\mathrm{mono}}.
 \end{equation}
-This term needs no labels, so in principle it can recover faint roots that the pseudo-labels omit.
-Because mono-loss runs see two labelled frames per sample, I add a $\lambda=0$ control that uses the identical paired pipeline without the mono term, and I sweep $\lambda\in\{0,0.1,0.3,1,3\}$, a linear warm-up of $\lambda$ over the first third of training, and a soft-clDice term \cite{shit2021cldice} (weight 0.5) as an alternative topology-aware loss.
-To halve the cost of the paired forward pass, the ConvLSTM encodes $x_{t-k},\dots,x_{t+1}$ once and decodes the causal states at $t$ and $t+1$.
+The term needs no labels. Because mono-loss runs see two labelled frames per sample, a $\lambda{=}0$ control uses the identical paired pipeline without it; I sweep $\lambda\in\{0,0.1,0.3,1,3\}$ and also test a linear warm-up of $\lambda$ and a soft-clDice term \cite{shit2021cldice} (weight 0.5). The ConvLSTM encodes $x_{t-k},\dots,x_{t+1}$ once and decodes the causal states at $t$ and $t{+}1$.
 
 \textbf{Label refinement.}
-Pseudo-labels flicker: 14.6\% of Sato-label pixels on test have no label within 1 pixel the next day.
 Since roots persist, I fuse labels forward in time,
 \begin{equation}
 F_0=S_0, \qquad F_t = \mathrm{prune}\big(S_t \cup (F_{t-1}\cap\{z_t\ge c\})\big),
 \end{equation}
 where $S_t$ is the Sato label, $z_t$ the ridge response in robust $z$-units, and prune removes components under 30 pixels.
-A pixel is carried forward only where today's image still shows ridge evidence above a lower bar than the hysteresis low threshold (4); I fixed $c=2$ before training and report $c\in\{1,3\}$ as sensitivity.
-For one round of \emph{self-training}, the ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ model trained on fused labels predicts the training rhizotrons; its predictions are added to $S_t$ only where $z_t\ge c$ (so the teacher cannot add pixels without image support), fusion is reapplied, and a fresh model is trained on the result.
-Validation and test frames are never relabelled by the teacher.
+so a pixel is carried forward only where today's image still shows ridge evidence below the hysteresis bar ($c=2$ fixed before training; $c\in\{1,3\}$ as sensitivity). For one round of \emph{self-training}, the ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ model trained on fused labels predicts the training rhizotrons, its predictions are added only where $z_t\ge c$, fusion is reapplied, and a fresh model is trained; validation and test labels are never changed.
 
 \textbf{Training and inference.}
-I train with Adam \cite{kingma2015adam}, learning rate $3\times10^{-4}$ with cosine decay to zero, batch size 8, $256\times256$ crops, and 3000 steps on one A100 (bf16 autocast); the four main models are trained with three seeds and ablations with one.
-The encoder starts from ImageNet weights, with the RGB filters of the first convolution summed into one grayscale channel.
-I keep the final checkpoint, so validation is used for one decision only: the probability threshold, chosen from $\{0.20,0.25,\dots,0.80\}$ to maximize validation Dice.
-At test time I predict full frames with $1024\times1024$ tiles at 50\% overlap.
+Adam \cite{kingma2015adam}, learning rate $3\times10^{-4}$ with cosine decay to zero, batch size 8, $256\times256$ crops, 3000 steps, bf16 on one A100 or L4 GPU; main models use two seeds (0, 1) and ablations seed 0. The encoder starts from ImageNet weights with the RGB filters of the first convolution summed into one channel. I keep the final checkpoint, so validation is used only to choose the probability threshold (grid $0.20,0.25,\dots,0.95$, maximizing validation Dice). Full frames are predicted with $1024\times1024$ tiles at 50\% overlap.
+\emph{Post-processing}, identical for every model and for the self-training teacher: predictions within 16 pixels of the frame edge are zeroed (registration leaves all-zero bands of up to 11 rows and 8 columns whose edges look like ridges) and components under 30 pixels are removed, the labels' own rule.
 
 \textbf{Tip tracking without new training.}
-Tips are endpoints of the skeleton of each predicted mask (skeleton components under 20 pixels dropped).
-I link tips on consecutive days with the Hungarian algorithm on Euclidean distance, gated at 60 pixels, and chain links into tracks; a link longer than 3 pixels counts as a moving tip, and its displacement divided by the time between images gives a growth rate (pixels per day at $2\times$ downsampling, as no mm calibration is available).
+Tips are skeleton endpoints of each predicted mask (components under 20 pixels dropped), linked on consecutive days by the Hungarian algorithm on Euclidean distance (gate 60 pixels) and chained into tracks; links longer than 3 pixels give growth rates in pixels per day (no mm calibration is available).
 
 \textbf{Design decisions.}
-A log of what changed while getting the pipeline to work is in the repository (\texttt{DECISIONS.md}); the most consequential are: robust per-frame $z$-thresholds for labels (fixed thresholds labelled noise in near-empty early frames), the stitching seam located empirically at row $H/2$ (largest row-intensity jump in 139 of 489 frames), a lossless compact cache (the $2\times2$ block sum is equivalent to the mean under per-frame normalization; 7.6\,GB to 0.6\,GB), and replacing best-on-validation checkpointing with a single validation-chosen threshold so validation is not used twice.
+\texttt{DECISIONS.md} logs 31 decisions and their triggers, e.g.\ robust per-frame label thresholds, an empirically located stitching seam ($H/2$ in 139 of 489 frames), and a lossless $2\times$ cache (7.6\,GB to 0.6\,GB).
 
 \section{Experiments and Results}
 \textbf{Metrics.}
-On the 93 frames of the six held-out test rhizotrons I report Dice, IoU, and clDice \cite{shit2021cldice}, averaged over frames.
-Against pseudo-labels, these measure agreement with the ridge filter, so a model that recovers faint roots the filter missed is penalized for doing so.
-I therefore also report a label-free \emph{vanish rate}: the fraction of predicted root pixels at $t$ with no predicted root within 1 pixel at $t+1$.
-Because roots persist, an accurate model should have a vanish rate near zero; the 1-pixel tolerance absorbs small registration errors.
-Vanish rate divides by predicted area, so over-prediction lowers it; I also report vanished pixels per Sato-label pixel (\emph{vanish/label}) and the rate on skeleton pixels only (\emph{skel.\ vanish}), which ignores root thickness.
-To locate errors I stratify by time (first vs.\ second half of each series), by the stitching seam (rows within 32 pixels of $H/2$), and by brightness (label pixels below vs.\ above the frame's median label-pixel intensity).
+On the 93 test frames I report frame-mean Dice and clDice \cite{shit2021cldice} and pixel-pooled Dice against the pseudo-labels; these measure agreement with the ridge filter, so recovering faint roots it missed is penalized. The label-free \emph{vanish rate} is the fraction of predicted root pixels at $t$ with no prediction within 1 pixel at $t{+}1$ (the tolerance absorbs registration jitter); since roots persist, it should be near zero. Because it divides by predicted area, I also report vanished pixels per Sato-label pixel (\emph{vanish/label}). Errors are stratified by time (first quarter of each series vs.\ later, ``late''), by the stitching seam (rows within 32 pixels of $H/2$), and by brightness (label pixels below vs.\ above the frame's median label intensity).
 
 \textbf{Statistics.}
-With six test rhizotrons, frames are not independent, so 95\% confidence intervals come from a rhizotron-level cluster bootstrap (2000 resamples) of the frame-weighted mean, after averaging each frame over seeds.
-Paired comparisons use a Wilcoxon signed-rank test on per-frame differences with Holm correction within each table; because frames within a series are correlated these $p$-values are optimistic, and I treat the bootstrap interval of the difference as the primary evidence.
-The ``best'' model for figures and tip tracking is chosen on validation only: lowest validation vanish rate among models within 0.02 validation Dice of the U-Net.
+Frames within a series are not independent, so 95\% intervals come from a rhizotron-level cluster bootstrap (2000 resamples) after averaging each frame over seeds; paired comparisons are seed-matched and use a Wilcoxon signed-rank test on per-frame differences, Holm-corrected within each table. These $p$-values are optimistic, so the bootstrap interval of the difference is the primary evidence. The ``best'' model for figures and tip tracking is chosen on validation only (lowest validation vanish among models within 0.02 validation Dice of the U-Net).
 
 \begin{table}[t]
-  \caption{Held-out test results (93 frames, six rhizotrons). Overlap metrics are against Sato pseudo-labels; vanish rate is label-free. Brackets: rhizotron-level bootstrap 95\% CI; seeds are averaged per frame. Label rows show the vanish rate of the labels themselves.}
+  \caption{Test results (93 frames, six rhizotrons). Overlap vs.\ Sato pseudo-labels; vanish rate is label-free; brackets: rhizotron-bootstrap 95\% CI; ``late'': after the first quarter of each series; label rows: the labels' own flicker.}
   \label{tab:main}
   \centering
   \small
@@ -234,15 +192,15 @@ The ``best'' model for figures and tip tracking is chosen on validation only: lo
 \end{table}
 
 \textbf{Label refinement without training.}
-Temporal fusion lowers the test vanish rate of the labels from 0.146 [0.108, 0.195] (Sato) to 0.082 [0.053, 0.122] while adding 16.9\% label area; the sensitivity is monotone in the carry threshold ($c{=}3$: 0.107, $+7.5\%$; $c{=}1$: 0.057, $+30.2\%$; Table~\ref{tab:main}, top rows). % CHECK final
+Temporal fusion lowers the labels' own test vanish rate from 0.146 [0.108, 0.195] to 0.082 [0.053, 0.122] for $+16.9\%$ label area ($c{=}3$: 0.107, $+7.5\%$; $c{=}1$: 0.057, $+30.2\%$).
 
 \textbf{Main comparison.}
-Two post-processing decisions, both applied to every model, turned out to matter more than architecture (Section~\ref{sec:methods}, \texttt{DECISIONS.md} 26--28): removing predicted components under 30 pixels (the labels' own rule) and a 16-pixel border mask raised single-frame U-Net (seed 0) test Dice from 0.708 to 0.902 and lowered its vanish rate from 0.223 to 0.143, below the 0.146 of the labels it was trained on.
-Against this baseline, Table~\ref{tab:main} shows \PH. % FILL: seed-matched result
-Seed matters as much as architecture: runs of an identical configuration split into two modes that are visible on validation alone. In one mode the validation-selected threshold is near 0.5; in the other it moves to the top of the grid (0.90--0.95), and those models over-segment the near-empty first quarter of each series (early-frame Dice \PH\ vs.\ \PH) while matching or beating the first mode on later frames. % CHECK
+Post-processing mattered more than architecture: pruning sub-30-pixel components and masking registration borders raised U-Net (seed 0) test Dice from 0.708 to 0.902 and lowered its vanish rate from 0.223 to 0.143, below that of its own training labels.
+Against this baseline temporal context changes little (Table~\ref{tab:main}). Seed-matched over seeds 0--1, the ConvLSTM differs from the U-Net by $+0.002$ Dice [$-0.007$, $0.010$] and $+0.001$ vanish [$-0.001$, $0.003$]; only stacked frames ($-0.018$ [$-0.034$, $-0.004$]) and ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ ($-0.010$ [$-0.016$, $-0.004$]) lower the vanish rate with intervals excluding zero, while frame-level Wilcoxon tests reject for every comparison ($p_{\mathrm{Holm}}<0.05$), a reminder of how optimistic they are. % CHECK final (seeds)
+Seed matters as much as architecture: identical configurations split into two modes visible on validation alone. In one the selected threshold is near 0.5; in the other it moves to 0.90--0.95, and those models over-segment the near-empty first quarter of each series (early-frame Dice 0.707 vs.\ 0.871) while matching the first mode later. % CHECK
 
 \begin{table}[t]
-  \caption{Ablations (seed 0, test). Each block is compared with its reference run; $\Delta$ is the frame-averaged paired difference, $p$ from a frame-level Wilcoxon test, Holm-corrected over all rows of the table.}
+  \caption{Ablations (seed 0, test). Italic rows are references; indented rows are compared with the reference above ($\Delta$: paired frame-averaged difference; $p$: frame-level Wilcoxon, Holm-corrected over the table).}
   \label{tab:ablate}
   \centering
   \small
@@ -250,32 +208,32 @@ Seed matters as much as architecture: runs of an identical configuration split i
 \end{table}
 
 \textbf{Ablations.}
-Table~\ref{tab:ablate} \PH. % FILL from ablation table
+Because cross-mode contrasts mix mode with treatment, Table~\ref{tab:ablate} lists each run's threshold, and the cleanest contrasts are within one mode.
+Within the ConvLSTM\,+\,$\mathcal{L}_{\mathrm{mono}}$ block, fused labels lower the vanish rate by 0.021 and fused\,+\,self-trained labels by 0.030 (both $p_{\mathrm{Holm}}<0.001$; late frames $0.139\to0.120\to0.115$) at a Dice cost of at most 0.013 against the Sato labels they no longer imitate, although self-training changed training-label area by only $+0.8\%$.
+Against its paired $\lambda{=}0$ control, $\mathcal{L}_{\mathrm{mono}}$ ($\lambda{=}1$) raises Dice by 0.024 and lowers vanish by 0.021, so the effect is the monotonic term, not the extra labelled frame. % CHECK lambda sweep
+The centre initialization beats the milestone's averaged one also on late frames (Dice 0.887 vs.\ 0.830), and the bidirectional ConvLSTM, which sees $t{+}1$, does not reduce vanishing (0.170). % CHECK k, ms
 
 \textbf{Where the errors are.}
-Recall of faint label pixels (below the frame's median label intensity) is \PH\ against \PH\ for bright ones, and Dice inside the stitching-seam band is \PH\ against \PH\ elsewhere. % FILL
-Per-frame model vanishing tracks the labels' own vanishing (Spearman $\rho=$ \PH\ for the U-Net and \PH\ for the ConvLSTM over 87 transitions), so the models inherit day-to-day drops in luminescence rather than smoothing them; the monotonic loss is the only change that weakens the link to label-area drops ($\rho$ from \PH\ to \PH). % FILL
+Recall of faint label pixels is 0.69--0.89 against 0.93--0.99 for bright ones, and label refinement raises it most (0.823 $\to$ 0.853 $\to$ 0.888); the seam carries no consistent penalty. Per-frame model vanishing tracks the labels' own (Spearman $\rho=0.81$ U-Net, 0.84 ConvLSTM, 87 transitions): models inherit day-to-day drops in luminescence rather than bridging them. % CHECK final
 
 \textbf{Tip tracking.}
-\PH % FILL from tab_tips
+For the U-Net and the validation-selected stacked model alike, about 360 endpoints per frame are found, 93\% link to the next day, tracks last 6.1 frames on average, and moving tips advance a median 19 px/day with no clear depth trend; the endpoint count, far above the number of real tips, shows that skeleton fragmentation limits tip-level analysis. % CHECK final
 
 \begin{figure}[t]
   \centering
   \includegraphics[width=\linewidth]{figs/qualitative_vanish.pdf}
-  \caption{Test transition with the most U-Net vanished pixels (selected by rule, not by hand). Red: predicted at $t$ with no prediction within 1\,px at $t{+}1$; white: prediction at $t{+}1$. Here the whole rhizotron dims between sessions, and both the single-frame baseline and the best temporal model (chosen on validation) lose the same roots.}
+  \caption{Test transition with the most U-Net vanished pixels (chosen by rule). Red: predicted at $t$, gone at $t{+}1$; white: prediction at $t{+}1$. The rhizotron dims between sessions, and the U-Net and the validation-selected temporal model lose the same roots.}
   \label{fig:qual}
 \end{figure}
 
 \textbf{Analysis.}
-\TODO{Write this paragraph yourself from your own understanding (the course requires the analysis to be yours). Questions worth answering with evidence: (a) Why might stacking frames hurt while the ConvLSTM helps? Think about the first-layer weights being divided across frames, about roots that grew between days appearing at different positions in different channels, and about the ConvLSTM getting skips from frame $t$ only. (b) Why does $\mathcal{L}_{\mathrm{mono}}$ lower Dice against pseudo-labels while lowering the vanish rate? Remember the labels themselves flicker (vanish rate 0.146). (c) Why do all learned models flicker more than the filter they were trained on? Check whether vanished pixels are mostly on faint roots, on the stitching seam, or on isolated noise in early frames. (d) Is vanish rate confounded by predicted root area? (e) Signs of over- or underfitting from your train/val curves.}
+\TODO{Your paragraph (about 10 lines). Evidence with sources: results/analysis\_brief.md.}
 
 \section{Conclusion, Future Work and Code}
 \TODO{Summarize in your own words: which model performed best, why you think so, and how far temporal context went toward consistency.}
 
 \textbf{Future work.}
-The largest remaining error is not architectural: on near-empty early frames, per-frame percentile normalization stretches sensor noise to full contrast, and whether a run over-segments it depends on the seed. A normalization with a floor on the intensity range (or a learned per-frame gain) should remove this failure mode and would let architecture comparisons be made at a lower seed variance.
-Evaluation against hand-corrected masks for a subset of test frames is needed to tell recovered faint roots from false positives, since pseudo-label Dice counts both as errors.
-Tip tracking here uses skeleton endpoints; a CenterNet-style head \cite{zhou2019objects} trained on those keypoints, with a growth-direction output, would reduce spurious endpoints from fragmented skeletons.
+The largest remaining error is not architectural: on near-empty frames, per-frame percentile normalization stretches noise to full contrast, and whether a run over-segments it depends on the seed; a floor on the normalization range should remove this mode and lower seed variance. Hand-corrected test masks are needed to tell recovered faint roots from false positives, and a CenterNet-style tip head \cite{zhou2019objects} would replace fragmented skeleton endpoints.
 
 Code is available at: \TODO{\url{https://github.com/<you>/tiptrack}. If private, add your assigned CA.}
 
