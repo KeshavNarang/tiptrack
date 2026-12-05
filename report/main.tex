@@ -1,0 +1,287 @@
+\documentclass{article}
+
+% CS230 project report template, built on the official NeurIPS 2026 style file.
+% Keep the [final] option: it prints the author block and omits line numbers.
+\PassOptionsToPackage{numbers,compress}{natbib}
+\usepackage[final]{neurips_2026}
+
+\usepackage[utf8]{inputenc} % allow utf-8 input
+\usepackage[T1]{fontenc}    % use 8-bit T1 fonts
+\usepackage{hyperref}       % hyperlinks
+\usepackage{url}            % simple URL typesetting
+\usepackage{booktabs}       % professional-quality tables
+\usepackage{amsfonts}       % blackboard math symbols
+\usepackage{amsmath}
+\usepackage{nicefrac}       % compact symbols for 1/2, etc.
+\usepackage{microtype}      % microtypography
+\usepackage{xcolor}         % colors
+\usepackage{graphicx}       % figures
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit}
+\newcommand{\pagelimit}{5}
+
+% ---------------------------------------------------------------------------
+% Drafting helpers. Before submitting: search for \TODO and \PH, resolve every
+% one, then switch \drafttrue to \draftfalse so any you missed vanish silently.
+\newif\ifdraft\drafttrue
+\ifdraft
+  \newcommand{\TODO}[1]{{\color{red}\textbf{[TODO:} #1\textbf{]}}}
+  \newcommand{\PH}{{\color{red}\textbf{??}}}
+\else
+  \newcommand{\TODO}[1]{}
+  \newcommand{\PH}{}
+\fi
+% ---------------------------------------------------------------------------
+
+\title{TipTrack: Temporally Consistent Root Segmentation in Bioluminescent Time-Lapse Images}
+
+\author{%
+  Keshav Narang \\
+  \texttt{keshavn@stanford.edu} \\
+}
+
+\begin{document}
+
+\maketitle
+
+\begin{abstract}
+GLO-Roots makes living roots of soil-grown \emph{Arabidopsis} glow, and a robot images each plant daily for weeks, yet current analysis segments every frame on its own and discards the time series.
+Per-frame labels flicker as a result: in our data, 14.6\% of root pixels in a ridge-filter mask have no root within one pixel on the next day, although roots do not disappear.
+I treat root segmentation as a temporal problem.
+The input is a short window of co-registered luminescence frames from one rhizotron; a shared ResNet-34 encoder, a convolutional LSTM over the bottleneck, and a U-Net decoder output a root mask for the latest frame.
+I train on 489 frames from 18 rhizotrons with ridge-filter pseudo-labels and add a label-free monotonic growth loss that penalizes roots that vanish between days.
+On six held-out rhizotrons, the ConvLSTM U-Net improves Dice from 0.817 to 0.857 over a single-frame U-Net and wins on 88 of 93 test frames (paired Wilcoxon $p=2.6\times10^{-14}$), while stacking frames as input channels hurts.
+\TODO{Update the numbers above with your final runs, and add one sentence on the main new finding (hand-corrected evaluation, $\lambda$ sweep, or tip extraction).}
+\end{abstract}
+
+\section{Introduction}
+Plants remodel their root system architecture (RSA) in response to water limitation, and this plasticity contributes to drought tolerance and yield \cite{dinneny2019developmental}.
+Because roots develop within opaque soil, these dynamics are difficult to observe directly.
+GLO-Roots \cite{rellan2015gloroots} grows \emph{Arabidopsis} in thin soil-filled rhizotrons and expresses a luciferase reporter in the roots; once the substrate luciferin is supplied, living roots emit light that a low-light camera records through the transparent face of the rhizotron.
+GLO-Bot, a robotic platform in the Dinneny Lab, automates this at scale: it handles up to 96 rhizotrons and images each root system repeatedly over several weeks \cite{larue2022globot}.
+
+The current analysis segments each frame independently with RootPainter \cite{smith2022rootpainter} and extracts static traits.
+This discards the temporal structure of the data.
+A root segment detected on one day can be missing from the next day's mask when its luminescence weakens, even though the root persists, and root tips, where growth and reorientation occur, are never followed over time.
+The signal also varies across days and rhizotrons, soil hides parts of each root, roots cover about 3\% of pixels, and no dense ground truth exists.
+
+The input to my model is a short sequence of co-registered luminescence frames from a single rhizotron, $x_{t-k},\dots,x_t$.
+A CNN encoder shared across frames, followed by a convolutional LSTM \cite{shi2015convlstm} and a U-Net decoder \cite{ronneberger2015unet}, outputs a binary root mask $\hat{y}_t$ for the latest frame.
+My core idea is that earlier days carry evidence about faint roots in the current frame, and that the biological prior ``roots persist'' can supervise the model without labels.
+My contributions are: (1) a per-frame-normalized ridge-filter pseudo-labeling pipeline for 16-bit luminescence frames; (2) a comparison of two ways to add temporal context (input stacking and a ConvLSTM bottleneck) against a single-frame U-Net that mirrors the current pipeline; (3) a label-free monotonic growth loss and a label-free \emph{vanish rate} metric for temporal consistency.
+\TODO{If you finish tip extraction or the hand-corrected evaluation, add it as contribution (4).}
+
+\section{Related work}
+\paragraph{Root segmentation.}
+Classical approaches enhance thin curvilinear structures with Hessian-based line filters \cite{sato1998line,frangi1998vessel}; they need no labels but respond to noise and break at faint segments.
+\citet{smith2020unetroots} showed that a U-Net segments roots in soil images, and RootPainter \cite{smith2022rootpainter} made this practical with interactive corrective annotation; it is the tool the Dinneny Lab currently uses on GLO-Roots data.
+RootNav~2.0 \cite{yasrab2019rootnav} goes beyond pixels and extracts full root architectures with a CNN and path search.
+All of these operate on single images, so they cannot use the fact that a root seen yesterday is still there today.
+
+\paragraph{Temporal root phenotyping.}
+RootTrace \cite{french2009roottrace} tracked root tips over time with classical image analysis on agar plates.
+ChronoRoot \cite{gaggion2021chronoroot} is closest to my work: it segments infrared time-lapse images of plate-grown roots with deep networks and then enforces temporal consistency in post-processing.
+My setting is harder (soil-grown roots, a dim and drifting luminescence signal, and one image per day instead of every few minutes), and I put time inside the network and the loss instead of only in post-processing.
+
+\paragraph{Recurrent models for spatiotemporal data.}
+The ConvLSTM \cite{shi2015convlstm} replaces the matrix products of an LSTM with convolutions so the hidden state keeps a spatial layout; convolutional GRUs serve the same role for video representations \cite{ballas2016convgru}.
+I place a ConvLSTM at the U-Net bottleneck and compare it with the simplest alternative, stacking frames as input channels.
+For thin structures, clDice \cite{shit2021cldice} measures topology-aware overlap, and I use it as a metric.
+CenterNet \cite{zhou2019objects} detects objects as heatmap peaks and motivated the tip head I planned in the proposal.
+
+\section{Dataset}
+\begin{figure}[t]
+  \centering
+  \setlength{\tabcolsep}{1pt}
+  \begin{tabular}{cccccc}
+    \includegraphics[height=3.2cm]{figs/day1.png} &
+    \includegraphics[height=3.2cm]{figs/day2.png} &
+    \includegraphics[height=3.2cm]{figs/day3.png} &
+    \includegraphics[height=3.2cm]{figs/day4.png} &
+    \includegraphics[height=1.9cm]{figs/zoom.png} &
+    \includegraphics[height=1.9cm]{figs/zoom_label.png} \\
+    \scriptsize 01/25 & \scriptsize 01/30 & \scriptsize 02/05 & \scriptsize 02/12 & \scriptsize zoom (02/12) & \scriptsize pseudo-label
+  \end{tabular}
+  \caption{Rhizotron HL06-R006 on four days after percentile normalization, and a zoom of the last day with its Sato pseudo-label in red. The two stitched camera fields differ in brightness, early frames are dominated by noise, and the pseudo-label keeps bright roots but drops faint ones.}
+  \label{fig:data}
+\end{figure}
+
+I use unpublished GLO-Roots time-lapse data of wild-type \emph{Arabidopsis} (Col-0), collected by the Dinneny Lab at Stanford and used with the lab's permission.
+It covers three experiments (HL06, HL11, HL15) with ten rhizotrons each: R006--R010 imaged about once a day for 18--23 days, and R036--R040, whose imaging began about 12 days later and lasted 6--11 days.
+Each frame is a registered 16-bit single-channel image of $4096\times2048$ pixels; there are 489 frames in total (Figure~\ref{fig:data}).
+I split by rhizotron so that no root system appears in two sets: in each experiment R009 and R039 are for validation, R010 and R040 for testing, and the other six for training (18/6/6 rhizotrons, 294/102/93 frames).
+
+\textbf{Pseudo-labels.}
+No dense ground truth exists, so for every frame I apply a multi-scale Sato ridge filter \cite{sato1998line} ($\sigma\in\{1,1.5\}$), threshold its response with hysteresis in robust $z$-units (median and MAD of the frame; high 10, low 4), and remove components under 30 pixels.
+Thresholding relative to each frame's own noise keeps early, nearly empty frames empty (0.004\% root pixels on day 1) while labeling about 3\% of pixels in mature frames.
+The labels capture bright roots but omit faint ones, which is the failure mode temporal context should fix.
+\TODO{If you hand-correct test frames in RootPainter, describe here: how many frames, which rhizotrons, roughly how long it took, and what fraction of pixels you added or removed relative to the pseudo-label.}
+
+\textbf{Preprocessing and augmentation.}
+Intensities are heavy-tailed and drift across days, so I normalize each frame to $[0,1]$ with its 1st and 99.8th percentiles and downsample by 2 ($2\times2$ block mean, to $2048\times1024$), which keeps roots 2--3 pixels wide.
+I train on $192\times192$ crops, half centered on a random root pixel to counter class imbalance, with horizontal flips and a random gamma in $[e^{-0.3},e^{0.3}]$ to mimic reporter brightness changes.
+For temporal models the same crop and augmentation are applied to every frame in the window.
+
+\section{Methods}
+\begin{figure}[t]
+\centering
+\begin{tikzpicture}[
+  font=\scriptsize, >={Stealth[length=2mm]},
+  frame/.style={draw, fill=gray!15, minimum width=0.9cm, minimum height=0.6cm},
+  enc/.style={draw, fill=blue!12, minimum width=1.0cm, minimum height=0.6cm},
+  lstm/.style={draw, fill=orange!25, minimum width=1.2cm, minimum height=0.6cm, rounded corners},
+  dec/.style={draw, fill=green!15, minimum width=1.3cm, minimum height=0.6cm}]
+  \node[frame] (x0) {$x_{t-2}$};
+  \node[frame, right=1.6cm of x0] (x1) {$x_{t-1}$};
+  \node[frame, right=1.6cm of x1] (x2) {$x_{t}$};
+  \node[enc, below=0.35cm of x0] (e0) {$E$};
+  \node[enc, below=0.35cm of x1] (e1) {$E$};
+  \node[enc, below=0.35cm of x2] (e2) {$E$};
+  \node[lstm, below=0.45cm of e0] (l0) {ConvLSTM};
+  \node[lstm, below=0.45cm of e1] (l1) {ConvLSTM};
+  \node[lstm, below=0.45cm of e2] (l2) {ConvLSTM};
+  \node[draw, circle, inner sep=1pt, right=0.5cm of l2] (plus) {$+$};
+  \node[dec, right=0.5cm of plus] (d) {Decoder $D$};
+  \node[frame, right=0.5cm of d, fill=red!15] (y) {$\hat y_t$};
+  \foreach \i in {0,1,2} { \draw[->] (x\i) -- (e\i); \draw[->] (e\i) -- node[right]{$z$} (l\i); }
+  \draw[->] (l0) -- node[above]{$h,c$} (l1);
+  \draw[->] (l1) -- node[above]{$h,c$} (l2);
+  \draw[->] (l2) -- node[above]{$h_t$} (plus);
+  \draw[->] (e2.east) -| node[pos=0.25, below]{$z_t$} (plus);
+  \draw[->] (plus) -- (d);
+  \draw[->] (d) -- (y);
+  \draw[->, dashed] (x2.east) -| node[pos=0.25, above]{skips from frame $t$ only} (d.north);
+\end{tikzpicture}
+\caption{ConvLSTM U-Net with a shared ImageNet-pretrained ResNet-34 encoder $E$ and a U-Net decoder $D$. Skip connections come only from frame $t$ so fine detail stays aligned with the frame being segmented, while the recurrent state carries evidence from earlier days.}
+\label{fig:arch}
+\end{figure}
+
+\textbf{Baselines.}
+(1) The Sato ridge filter with no learning.
+(2) A single-frame U-Net with a ResNet-34 encoder \cite{he2016deep} pretrained on ImageNet \cite{deng2009imagenet}, trained on the pseudo-labels; this is the deep learning counterpart of the current per-frame RootPainter pipeline \cite{smith2020unetroots,smith2022rootpainter}.
+I build all models with Segmentation Models PyTorch \cite{iakubovskii2019smp}.
+
+\textbf{Temporal models.}
+Let $E$ be the shared encoder with deepest features $z_s=E(x_s)$.
+The \emph{stacked} variant feeds frames $t-k$ through $t$ as $k+1$ input channels to a single U-Net.
+The \emph{ConvLSTM} variant (Figure~\ref{fig:arch}) runs a ConvLSTM cell over the bottleneck features,
+\begin{equation}
+(h_s, c_s) = \mathrm{ConvLSTM}(z_s, h_{s-1}, c_{s-1}), \quad s=t-k,\dots,t, \qquad \hat{y}_t = \sigma\big(D(\mathrm{skips}(x_t),\, h_t + z_t)\big).
+\end{equation}
+Inside the cell, the input, forget, and output gates and the candidate state are $3\times3$ convolutions of $[z_s, h_{s-1}]$, so the forget gate decides per location how much evidence from earlier days to keep.
+The residual $h_t+z_t$ means the model starts close to the single-frame U-Net and only has to learn what time adds.
+I use $k=2$. \TODO{State the ConvLSTM hidden channels and kernel size from your code.}
+
+\textbf{Loss.}
+The segmentation loss is binary cross-entropy plus soft Dice, where the Dice term counters class imbalance:
+\begin{equation}
+\mathcal{L}_{\mathrm{seg}}(\hat{y},y) = \mathrm{BCE}(\hat{y},y) + 1 - \frac{2\sum_p \hat{y}(p)\,y(p) + 1}{\sum_p \hat{y}(p) + \sum_p y(p) + 1}.
+\end{equation}
+Roots do not disappear between imaging sessions, so I add a monotonic growth loss that penalizes probability present at $t$ and gone at $t+1$:
+\begin{equation}
+\mathcal{L}_{\mathrm{mono}} = \frac{1}{|\Omega|}\sum_{p\in\Omega}\max\big(0,\ \hat{y}_t(p)-\hat{y}_{t+1}(p)\big), \qquad
+\mathcal{L} = \mathcal{L}_{\mathrm{seg}}(\hat{y}_t,y_t) + \mathcal{L}_{\mathrm{seg}}(\hat{y}_{t+1},y_{t+1}) + \lambda\,\mathcal{L}_{\mathrm{mono}}.
+\end{equation}
+This term needs no labels, so in principle it can recover faint roots that the pseudo-labels omit.
+
+\textbf{Training and inference.}
+I train with Adam \cite{kingma2015adam}, learning rate $3\times10^{-4}$ with cosine decay, and batch size 8. \TODO{Final step count, crop size, hardware, seeds.}
+The encoder starts from torchvision ImageNet weights, with the RGB filters of the first convolution summed into one grayscale channel (and divided across frames for the stacked model).
+I keep the checkpoint with the best validation Dice.
+At test time I predict full frames with $1024\times1024$ tiles at 50\% overlap and threshold at 0.5.
+
+\section{Experiments and Results}
+\textbf{Metrics.}
+On the 93 frames of the six held-out test rhizotrons I report Dice, IoU, and clDice \cite{shit2021cldice}, averaged over frames.
+Against pseudo-labels, these measure agreement with the ridge filter, so a model that recovers faint roots the filter missed is penalized for doing so.
+I therefore also report a label-free \emph{vanish rate}: the fraction of predicted root pixels at $t$ with no predicted root within 1 pixel at $t+1$.
+Because roots persist, an accurate model should have a vanish rate near zero; the 1-pixel tolerance absorbs small registration errors.
+I compare models per frame with a paired Wilcoxon signed-rank test.
+
+\begin{table}[t]
+  \caption{Held-out test results (93 frames from R010 and R040 of HL06, HL11, HL15). Overlap metrics are against pseudo-labels; vanish rate is label-free. \TODO{Replace with final runs; if you ran 3 seeds, report mean $\pm$ std.}}
+  \label{tab:main}
+  \centering
+  \begin{tabular}{lcccc}
+    \toprule
+    Method & Dice $\uparrow$ & IoU $\uparrow$ & clDice $\uparrow$ & Vanish rate $\downarrow$ \\
+    \midrule
+    Sato ridge filter (no learning) & -- & -- & -- & 0.146 \\
+    U-Net, single frame (baseline) & 0.817 & 0.705 & 0.849 & 0.181 \\
+    U-Net, stacked frames ($k=2$) & 0.763 & 0.646 & 0.799 & 0.158 \\
+    ConvLSTM U-Net ($k=2$) & \textbf{0.857} & \textbf{0.764} & \textbf{0.884} & 0.167 \\
+    ConvLSTM U-Net + $\mathcal{L}_{\mathrm{mono}}$ ($\lambda=1$) & 0.832 & 0.733 & 0.856 & 0.158 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Architecture comparison.}
+Table~\ref{tab:main} reports the main results.
+Per frame, the ConvLSTM U-Net has higher Dice than the single-frame baseline on 88 of 93 test frames ($p=2.6\times10^{-14}$).
+Adding the monotonic loss ($\lambda=1$) beats the baseline on 78 of 93 frames ($p=2.6\times10^{-8}$) but loses to the ConvLSTM alone on 69 of 93 ($p=1.8\times10^{-9}$).
+Stacking frames as input channels is worse than the single-frame baseline on every overlap metric.
+All three temporal models lower the vanish rate relative to the baseline, but none falls below the 0.146 of the pseudo-labels themselves.
+
+\begin{table}[t]
+  \caption{Hyperparameter exploration on the validation rhizotrons (ConvLSTM U-Net). \TODO{Fill in, or cut this table if you run out of time and describe the single setting you used.}}
+  \label{tab:hparams}
+  \centering
+  \begin{tabular}{lcccc}
+    \toprule
+    Setting & Val Dice $\uparrow$ & Val clDice $\uparrow$ & Val vanish rate $\downarrow$ \\
+    \midrule
+    $\lambda = 0$ (no $\mathcal{L}_{\mathrm{mono}}$) & \PH & \PH & \PH \\
+    $\lambda = 0.1$ & \PH & \PH & \PH \\
+    $\lambda = 1$ & \PH & \PH & \PH \\
+    $\lambda = 10$ & \PH & \PH & \PH \\
+    \midrule
+    $k = 1$ & \PH & \PH & \PH \\
+    $k = 2$ & \PH & \PH & \PH \\
+    $k = 4$ & \PH & \PH & \PH \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\textbf{Hyperparameters.}
+\TODO{Describe what you swept (Table~\ref{tab:hparams}) and which setting you picked on validation. Keep test numbers out of this choice.}
+
+\textbf{Evaluation against hand-corrected masks.}
+\TODO{Optional but high value: Dice/clDice of baseline vs.\ ConvLSTM on your hand-corrected test frames. If the ConvLSTM gains more here than against pseudo-labels, that is direct evidence it recovers faint roots the filter missed.}
+
+\textbf{Qualitative results.}
+\TODO{Add one figure: the same crop on two consecutive days for the baseline and the ConvLSTM, with pixels that vanish at $t{+}1$ marked in a contrasting color. This is the single most convincing figure you can add. Also show one failure case.}
+
+\textbf{Analysis.}
+\TODO{Write this paragraph yourself from your own understanding (the course requires the analysis to be yours). Questions worth answering with evidence: (a) Why might stacking frames hurt while the ConvLSTM helps? Think about the first-layer weights being divided across frames, about roots that grew between days appearing at different positions in different channels, and about the ConvLSTM getting skips from frame $t$ only. (b) Why does $\mathcal{L}_{\mathrm{mono}}$ lower Dice against pseudo-labels while lowering the vanish rate? Remember the labels themselves flicker (vanish rate 0.146). (c) Why do all learned models flicker more than the filter they were trained on? Check whether vanished pixels are mostly on faint roots, on the stitching seam, or on isolated noise in early frames. (d) Is vanish rate confounded by predicted root area? (e) Signs of over- or underfitting from your train/val curves.}
+
+\section{Conclusion, Future Work and Code}
+\TODO{Summarize in your own words: which model performed best, why you think so, and how far temporal context went toward consistency.}
+
+\textbf{Future work.}
+The next step is the tip analysis I proposed.
+Skeleton endpoints of the temporally consistent masks give tip candidates; a CenterNet-style head \cite{zhou2019objects} trained with focal loss on those keypoints could also predict a growth direction, and Hungarian matching across days would link tips into trajectories.
+These trajectories would let the lab measure per-tip growth rate, turning, and stalling, and test whether shallow tips grow slower than deep ones.
+A second direction is to replace pseudo-labels with RootPainter corrective annotation in a loop with the temporal model, and to evaluate on the newer GB005 experiment.
+\TODO{Edit this list to match what you actually finished; add anything you would do with more compute.}
+
+Code is available at: \TODO{\url{https://github.com/<you>/tiptrack}. If private, add your assigned CA.}
+
+\section{Contributions}
+I completed this project on my own: data indexing, pseudo-labeling, model implementation, training, evaluation, and writing.
+The Dinneny Lab at Stanford provided the GLO-Roots data and access to it. \TODO{Thank anyone in the lab who advised you, by name.}
+
+\section{AI Disclosure}
+\TODO{Edit so it is accurate. A draft:}
+I used Claude (Anthropic) to convert my milestone report into the final template, to format LaTeX tables, figures, and the bibliography, to suggest related work that I then checked, and to improve clarity and organization.
+I also used AI assistance for coding and debugging. \TODO{Say specifically which parts, e.g. data loader, ConvLSTM cell, metrics.}
+The experiments, results, analysis, and conclusions are my own.
+
+\section*{References}
+\renewcommand{\bibsection}{}
+\medskip
+{\small
+\bibliographystyle{plainnat}
+\bibliography{references}
+}
+
+\end{document}
