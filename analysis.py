@@ -551,7 +551,8 @@ def report_tables(R, F, res):
 
     # ablations: each block compared with its own reference run, Holm over the whole table
     blocks = [("ConvLSTM + mono, Sato labels", "clstmmono_base_s0", ["clstmmono_fused_s0", "clstmmono_self_s0"]),
-              ("U-Net, Sato labels", "unet_base_s0", ["unet_fused_s0"]),
+              ("U-Net, Sato labels", "unet_base_s0", ["unet_fused_s0", "unet_nf_s0"]),
+              ("U-Net, Sato labels, seed 1", "unet_base_s1", ["unet_nf_s1"]),
               ("ConvLSTM, $k$=2, bottleneck", "clstm_base_s0", ["clstm_k1_s0", "clstm_k4_s0", "clstm_ms_s0", "clstm_bidir_s0"]),
               ("Stacked frames, centre init", "stackc_base_s0", ["stacka_base_s0"]),
               ("Paired frames, $\\lambda$=0 (control)", "clstmpair_l0_s0", ["clstmmono_l0.1_s0", "clstmmono_l0.3_s0",
@@ -562,7 +563,7 @@ def report_tables(R, F, res):
              "clstm_k1_s0": "$k$=1", "clstm_k4_s0": "$k$=4", "clstm_ms_s0": "Multi-scale ConvLSTM", "clstm_bidir_s0": "Bidirectional (uses $t$+1)",
              "stacka_base_s0": "Average init (milestone)", "clstmpair_l0_s0": "Paired frames, $\\lambda$=0", "clstmmono_l0.1_s0": "$\\lambda$=0.1",
              "clstmmono_l0.3_s0": "$\\lambda$=0.3", "clstmmono_base_s0": "$\\lambda$=1", "clstmmono_l3_s0": "$\\lambda$=3",
-             "clstmmono_warm_s0": "$\\lambda$=1, warm-up", "clstm_cldice_s0": "Soft-clDice loss"}
+             "clstmmono_warm_s0": "$\\lambda$=1, warm-up", "clstm_cldice_s0": "Soft-clDice loss", "unet_nf_s0": "Normalization floor", "unet_nf_s1": "Normalization floor"}
     items = []
     for title, ref, names in blocks:
         got = [n for n in names if n in done]

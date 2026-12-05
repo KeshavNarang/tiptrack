@@ -72,6 +72,9 @@ def suite():
     S.append(C("clstm_ms_s0", 4, "arch", levels="multiscale", row="ConvLSTM multi-scale"))
     S.append(C("clstm_bidir_s0", 4, "arch", bidir=True, row="Bidirectional ConvLSTM (uses t+1)"))
     S.append(C("stacka_base_s0", 4, "arch", model="stack", stack_init="avg", row="Stacked frames, average init (milestone)"))
+    # P9: normalization-floor test of the early-frame failure mode (run in its own process with --norm_floor 60)
+    for s_ in (0, 1):
+        S.append(C(f"unet_nf_s{s_}", 9, "norm", model="unet", seed=s_, row="U-Net, normalization floor"))
     # P5: extra seeds for the label-refinement rows
     for s in (1, 2):
         S.append(C(f"unet_fused_s{s}", 5, "labels", model="unet", labels="fused", seed=s, row="U-Net"))
@@ -160,7 +163,7 @@ def cmd_prepare(a):
 class Data:
     """Everything in RAM: normalized frames (float16), Sato labels, fused labels, ridge z (uint8)."""
 
-    def __init__(self, data, smoke=False, load_splits=("train", "val", "test")):
+    def __init__(self, data, smoke=False, load_splits=("train", "val", "test"), norm_floor=0.0):
         from concurrent.futures import ThreadPoolExecutor
         self.root = Path(data)
         idx = index_frames(self.root)
@@ -182,7 +185,7 @@ class Data:
             T = len(fr)
             S = np.unpackbits(z["sato"][:T], axis=1)[:, :H * W].reshape(T, H, W).astype(bool)[:, ::sub, ::sub]
             Z = z["zq"][:T, ::sub, ::sub]
-            I = np.stack([TT.normalize(TT.read_img(self.root / r["path"]))[::sub, ::sub] for r in fr]).astype(np.float16)
+            I = np.stack([normalize_floor(TT.read_img(self.root / r["path"]), norm_floor)[::sub, ::sub] for r in fr]).astype(np.float16)
             return rz, I, S, Z
 
         with ThreadPoolExecutor(8) as ex:
@@ -202,6 +205,14 @@ class Data:
         if key not in self._coords:
             self._coords[key] = np.flatnonzero(self.lab[lset][rz][t])
         return self._coords[key]
+
+
+def normalize_floor(im, floor=0.0, lo=1.0, hi=99.8):
+    """Per-frame percentile normalization; with floor > 0 the range (p_hi - p_lo) is at least `floor` (cache units),
+    so near-empty frames are not stretched to full contrast. floor=0 reproduces tiptrack.normalize exactly."""
+    a, b = np.percentile(im, [lo, hi])
+    b = max(b, a + floor, a + 1.0)
+    return np.clip((im - a) / (b - a), 0, 1).astype(np.float32)
 
 
 def remove_small(m, min_size=SATO["min_size"]):
@@ -628,7 +639,7 @@ def cmd_run(a):
     print(f"{len(todo)} runs selected, {len(todo) - len(pending)} already done, {len(pending)} to go (worker {WORKER})", flush=True)
     if not pending:
         import analysis; analysis.report(a); return
-    D = Data(a.data, smoke=a.smoke)
+    D = Data(a.data, smoke=a.smoke, norm_floor=a.norm_floor)
     start = time.time()
     while True:  # re-scan after every pass: Drive views can be stale, and claims from a killed worker expire
         did = _run_pass(a, D, work, res, pending, start)
@@ -704,7 +715,7 @@ ORDER = ["unet_base_s0", "stackc_base_s0", "clstm_base_s0", "clstmmono_base_s0",
          "clstmmono_l0.3_s0", "clstmmono_l3_s0", "clstm_k4_s0", "clstm_k1_s0", "clstm_ms_s0",
          "unet_base_s2", "stackc_base_s2", "clstm_base_s2", "clstmmono_base_s2",
          "clstmmono_l0.1_s0", "clstmmono_warm_s0", "clstm_cldice_s0", "clstm_fused_s0",
-         "unet_fused_s1", "clstmmono_fused_s1", "unet_fused_s2", "clstmmono_fused_s2"]
+         "unet_fused_s1", "clstmmono_fused_s1", "unet_fused_s2", "clstmmono_fused_s2", "unet_nf_s0", "unet_nf_s1"]
 
 
 def cmd_list(a):
@@ -728,6 +739,7 @@ def main():
         q.add_argument("--ckpt_every", type=int, default=500); q.add_argument("--no_pretrained", action="store_true")
         q.add_argument("--smoke", action="store_true", help="tiny subset (2 rhizotrons/split x 3 frames, 4x subsampled)")
         q.add_argument("--reverse", action="store_true", help="second worker: run the suite in reverse priority order")
+        q.add_argument("--norm_floor", type=float, default=0.0, help="minimum percentile range for input normalization (use only with --only unet_nf)")
         q.set_defaults(fn=fn)
     q = s.add_parser("list"); q.set_defaults(fn=cmd_list)
     a = p.parse_args(); a.fn(a)
