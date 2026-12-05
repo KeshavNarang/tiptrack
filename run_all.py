@@ -594,7 +594,7 @@ def selftrain_labels(D, work, a, teacher):
 
 
 # ============================================================================ runner
-WORKER = f"{os.uname().nodename}-{os.getpid()}"
+WORKER = os.uname().nodename  # per machine: a restarted worker on the same VM owns its old claims
 CLAIM_STALE_SEC = 900  # a claim not refreshed for 15 min belongs to a dead worker
 
 
@@ -604,7 +604,8 @@ def claim(rd, refresh=False):
     if f.exists() and not refresh:
         try:
             c = json.load(open(f))
-            if c["worker"] != WORKER and time.time() - c["time"] < CLAIM_STALE_SEC:
+            mine = c["worker"] == WORKER or c["worker"].startswith(WORKER + "-")  # also claims of an earlier process on this machine
+            if not mine and time.time() - c["time"] < CLAIM_STALE_SEC:
                 return False
         except Exception:
             pass
@@ -629,6 +630,23 @@ def cmd_run(a):
         import analysis; analysis.report(a); return
     D = Data(a.data, smoke=a.smoke)
     start = time.time()
+    while True:  # re-scan after every pass: Drive views can be stale, and claims from a killed worker expire
+        did = _run_pass(a, D, work, res, pending, start)
+        pending = [c for c in todo if not (work / "runs" / c["name"] / "done.json").exists()]
+        if a.reverse:
+            pending = pending[::-1]
+        if not pending or (not did and not any((work / "runs" / c["name"] / "claim.json").exists() for c in pending)):
+            break
+        if not did:
+            print(f"  {len(pending)} runs pending but claimed elsewhere; waiting 5 min", flush=True); time.sleep(300)
+        if a.hours and (time.time() - start) / 3600 > a.hours:
+            break
+    print(f"\n=== {datetime.now():%H:%M:%S} ALLDONE (selected priorities)", flush=True)
+
+
+def _run_pass(a, D, work, res, pending, start):
+    import torch
+    did = 0
     for c in pending:
         if a.hours and (time.time() - start) / 3600 > a.hours:
             print(f"time budget of {a.hours} h used; stopping before {c['name']}", flush=True); break
@@ -664,13 +682,14 @@ def cmd_run(a):
             with open(res / "failures.log", "a") as f:
                 f.write(f"--- {datetime.now()} {c['name']}\n{tb}\n")
             continue
+        did += 1
         try:
             import analysis; analysis.report(a, D=D)
         except Exception:
             tb = traceback.format_exc(); print("report failed (training continues):\n" + tb, flush=True)
             with open(res / "failures.log", "a") as f:
                 f.write(f"--- {datetime.now()} report\n{tb}\n")
-    print(f"\n=== {datetime.now():%H:%M:%S} ALLDONE (selected priorities)", flush=True)
+    return did
 
 
 def cmd_report(a):

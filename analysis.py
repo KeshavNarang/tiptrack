@@ -229,9 +229,15 @@ def main_tables(R, F, res):
     hdr2 = ["Comparison vs. U-Net", "$\\Delta$Dice [95% CI]", "$p_{Holm}$", "$\\Delta$Vanish [95% CI]", "$p_{Holm}$", "$n$ frames"]
     comps = []
     if base is not None:
+        u = R[(R.row == MAIN_ROWS[0]) & (R.group == "main")]
         for row in MAIN_ROWS[1:]:
-            if row in avg:
-                comps.append((row, paired(avg[row], base, "dice"), paired(avg[row], base, "vanish")))
+            if row in avg:  # seed-matched: average only seeds both models have
+                r_ = R[(R.row == row) & (R.group == "main")]
+                common = sorted(set(r_.seed) & set(u.seed))
+                if not common:
+                    continue
+                fa_ = seed_avg(F, list(r_[r_.seed.isin(common)].run)); fb_ = seed_avg(F, list(u[u.seed.isin(common)].run))
+                comps.append((row + f" (seeds {','.join(map(str, common))})", paired(fa_, fb_, "dice"), paired(fa_, fb_, "vanish")))
     ph = holm([c[1]["p"] for c in comps] + [c[2]["p"] for c in comps])
     rows2 = []
     for i, (row, d, v) in enumerate(comps):
@@ -308,13 +314,13 @@ def strata_table(R, F, res):
         if not ns:
             continue
         fa = seed_avg(F, ns)
-        early = fa.t < fa["T"] / 2
+        early = fa.t / (fa["T"] - 1).clip(lower=1) <= 0.25  # first quarter of each series (near-empty frames)
         rows.append([row, f3(fa[early].dice.mean()), f3(fa[~early].dice.mean()), f3(fa.dice_seam.mean()), f3(fa.dice_offseam.mean()),
                      f3(fa.recall_faint.mean()), f3(fa.recall_bright.mean()), f3(fa[early].vanish.mean()), f3(fa[~early].vanish.mean())])
     if not rows:
         return []
     write_tex(res / "tab_strata.tex", hdr, rows)
-    return ["\n## Stratified errors (test, seed-averaged). Early = first half of each series; seam = rows within ±32 px of H/2; "
+    return ["\n## Stratified errors (test, seed-averaged). Early = first quarter of each series; seam = rows within ±32 px of H/2; "
             "faint/bright = label pixels below/above the frame's median label-pixel intensity\n", md_table(hdr, rows)]
 
 
@@ -520,21 +526,27 @@ def report_tables(R, F, res):
         for nm, lab in LABEL_ROWS:
             te = L[(L.labels == nm) & (L.split == "test")]
             if len(te):
-                rows.append([lab, "--", "--", "--", "--", fci(*cluster_boot(te, "vanish")), f3(float(np.nanmean(te.vanish_per_label)))])
+                tl = te[te.t / te.groupby("rz").t.transform("max").clip(lower=1) > 0.25]
+                rows.append([lab, "--", "--", "--", "--", fci(*cluster_boot(te, "vanish")), f3(float(np.nanmean(tl.vanish))),
+                             f3(float(np.nanmean(te.vanish_per_label))), "--"])
     rows.append("MIDRULE")
     base = None; comps = []
     for row in MAIN_ROWS:
         ns = names_for(R, row, "main")
         if not ns:
-            rows.append([row, "0", "--", "--", "--", "--", "--"]); continue
+            rows.append([row, "0"] + ["--"] * 7); continue
         fa = seed_avg(F, ns)
         fsum = F[F.run.isin(ns)].groupby(["rz", "t"], as_index=False)[["pred_area", "lab_area", "recall"] + (["inter"] if "inter" in F else [])].mean()
         if base is None:
             base = fa
-        rows.append([row, str(len(ns)), fci(*cluster_boot(fa, "dice")), f3(pooled_dice(fsum)[0]), f3(fa.cldice.mean()),
-                     fci(*cluster_boot(fa, "vanish")), f3(fa.vanish_per_label.mean())])
-    hdr = ["Method", "Seeds", "Dice [95\\% CI]", "Pooled Dice", "clDice", "Vanish [95\\% CI] $\\downarrow$", "Van./label $\\downarrow$"]
-    write_tex(res / "tab_report_main.tex", hdr, rows, "lcccccc")
+        late = fa[fa.t / (fa["T"] - 1).clip(lower=1) > 0.25]
+        thr = R[R.run.isin(ns)].threshold.tolist()
+        rows.append([row, str(len(ns)), fci(*cluster_boot(fa, "dice")), f3(late.dice.mean()), f3(pooled_dice(fsum)[0]),
+                     fci(*cluster_boot(fa, "vanish")), f3(late.vanish.mean()), f3(fa.vanish_per_label.mean()),
+                     "/".join(f"{x:.2f}" for x in thr)])
+    hdr = ["Method", "Seeds", "Dice [95\\% CI]", "Dice (late)", "Pooled Dice", "Vanish [95\\% CI] $\\downarrow$", "Vanish (late) $\\downarrow$",
+           "Van./label $\\downarrow$", "Val. thr."]
+    write_tex(res / "tab_report_main.tex", hdr, rows, "lcccccccc")
     out += ["\n## Report table: main\n", md_table(hdr, rows)]
 
     # ablations: each block compared with its own reference run, Holm over the whole table
